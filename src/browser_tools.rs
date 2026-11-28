@@ -1261,88 +1261,6 @@ impl BrowserTool {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[tokio::test]
-    #[ignore = "拉起本机 Edge/Chrome"]
-    async fn browser_navigates_and_inputs() {
-        let browser = Browser::launch("ui").await.expect("launch browser");
-        let text = browser.navigate("https://example.com").await.expect("navigate");
-        assert!(text.contains("example"));
-        let snapshot = browser
-            .evaluate("document.body.innerText")
-            .await
-            .expect("snapshot");
-        assert!(!snapshot.as_str().unwrap_or("").trim().is_empty());
-        let _ = browser.send("Page.captureScreenshot", json!({"format": "png"})).await;
-
-        // 本地表单页：真实鼠标点击、输入、文件选择。
-        let page = "data:text/html,%3Cbutton%20id%3Db%20onclick%3D%22window.clicked%3D(window.clicked%7C%7C0)%2B1%22%3EGo%3C%2Fbutton%3E%3Cinput%20id%3Di%3E%3Cinput%20id%3Df%20type%3Dfile%3E";
-        browser.navigate(page).await.expect("form page");
-        let (x, y) = element_point(&browser, "#b")
-            .await
-            .expect("point")
-            .expect("button point");
-        browser
-            .send(
-                "Input.dispatchMouseEvent",
-                json!({"type": "mousePressed", "x": x, "y": y, "button": "left", "clickCount": 1}),
-            )
-            .await
-            .expect("mouse down");
-        browser
-            .send(
-                "Input.dispatchMouseEvent",
-                json!({"type": "mouseReleased", "x": x, "y": y, "button": "left", "clickCount": 1}),
-            )
-            .await
-            .expect("mouse up");
-        assert_eq!(
-            browser.evaluate("window.clicked").await.unwrap().as_i64(),
-            Some(1)
-        );
-
-        browser.evaluate("document.querySelector('#i').focus()").await.unwrap();
-        browser
-            .send("Input.insertText", json!({"text": "hello"}))
-            .await
-            .expect("insert text");
-        assert_eq!(
-            browser.evaluate("document.querySelector('#i').value").await.unwrap().as_str(),
-            Some("hello")
-        );
-
-        let file = std::env::temp_dir().join("mode-chat-upload.txt");
-        std::fs::write(&file, "upload").expect("temp file");
-        browser.send("DOM.enable", json!({})).await.expect("dom");
-        let doc = browser.send("DOM.getDocument", json!({"depth": 0})).await.unwrap();
-        let root = doc.pointer("/root/nodeId").and_then(Value::as_u64).unwrap();
-        let node = browser
-            .send("DOM.querySelector", json!({"nodeId": root, "selector": "#f"}))
-            .await
-            .unwrap();
-        let node_id = node.get("nodeId").and_then(Value::as_u64).unwrap();
-        browser
-            .send(
-                "DOM.setFileInputFiles",
-                json!({"nodeId": node_id, "files": [file.display().to_string()]}),
-            )
-            .await
-            .expect("set file");
-        assert_eq!(
-            browser
-                .evaluate("document.querySelector('#f').files[0].name")
-                .await
-                .unwrap()
-                .as_str(),
-            Some("mode-chat-upload.txt")
-        );
-        let _ = std::fs::remove_file(file);
-        drop(browser);
-    }
-}
 
 // ---------- Cookie 导入（G03）：Netscape cookies.txt / Puppeteer JSON → CDP ----------
 
@@ -1438,4 +1356,87 @@ pub async fn import_cookies(identity: &str, path: &str) -> Result<String, String
 pub fn cookie_import_supported(path: &str) -> bool {
     let ext = path.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
     matches!(ext.as_str(), "txt" | "json")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    #[ignore = "拉起本机 Edge/Chrome"]
+    async fn browser_navigates_and_inputs() {
+        let browser = Browser::launch("ui").await.expect("launch browser");
+        let text = browser.navigate("https://example.com").await.expect("navigate");
+        assert!(text.contains("example"));
+        let snapshot = browser
+            .evaluate("document.body.innerText")
+            .await
+            .expect("snapshot");
+        assert!(!snapshot.as_str().unwrap_or("").trim().is_empty());
+        let _ = browser.send("Page.captureScreenshot", json!({"format": "png"})).await;
+
+        // 本地表单页：真实鼠标点击、输入、文件选择。
+        let page = "data:text/html,%3Cbutton%20id%3Db%20onclick%3D%22window.clicked%3D(window.clicked%7C%7C0)%2B1%22%3EGo%3C%2Fbutton%3E%3Cinput%20id%3Di%3E%3Cinput%20id%3Df%20type%3Dfile%3E";
+        browser.navigate(page).await.expect("form page");
+        let (x, y) = element_point(&browser, "#b")
+            .await
+            .expect("point")
+            .expect("button point");
+        browser
+            .send(
+                "Input.dispatchMouseEvent",
+                json!({"type": "mousePressed", "x": x, "y": y, "button": "left", "clickCount": 1}),
+            )
+            .await
+            .expect("mouse down");
+        browser
+            .send(
+                "Input.dispatchMouseEvent",
+                json!({"type": "mouseReleased", "x": x, "y": y, "button": "left", "clickCount": 1}),
+            )
+            .await
+            .expect("mouse up");
+        assert_eq!(
+            browser.evaluate("window.clicked").await.unwrap().as_i64(),
+            Some(1)
+        );
+
+        browser.evaluate("document.querySelector('#i').focus()").await.unwrap();
+        browser
+            .send("Input.insertText", json!({"text": "hello"}))
+            .await
+            .expect("insert text");
+        assert_eq!(
+            browser.evaluate("document.querySelector('#i').value").await.unwrap().as_str(),
+            Some("hello")
+        );
+
+        let file = std::env::temp_dir().join("mode-chat-upload.txt");
+        std::fs::write(&file, "upload").expect("temp file");
+        browser.send("DOM.enable", json!({})).await.expect("dom");
+        let doc = browser.send("DOM.getDocument", json!({"depth": 0})).await.unwrap();
+        let root = doc.pointer("/root/nodeId").and_then(Value::as_u64).unwrap();
+        let node = browser
+            .send("DOM.querySelector", json!({"nodeId": root, "selector": "#f"}))
+            .await
+            .unwrap();
+        let node_id = node.get("nodeId").and_then(Value::as_u64).unwrap();
+        browser
+            .send(
+                "DOM.setFileInputFiles",
+                json!({"nodeId": node_id, "files": [file.display().to_string()]}),
+            )
+            .await
+            .expect("set file");
+        assert_eq!(
+            browser
+                .evaluate("document.querySelector('#f').files[0].name")
+                .await
+                .unwrap()
+                .as_str(),
+            Some("mode-chat-upload.txt")
+        );
+        let _ = std::fs::remove_file(file);
+        drop(browser);
+    }
 }

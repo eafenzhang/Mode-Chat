@@ -449,7 +449,7 @@ mod tests {
         for (index, message) in messages.iter().enumerate() {
             let line = serde_json::json!({
                 "type": "message",
-                "timestamp": 1700_000_000_000i64 + index as i64 * 1000,
+                "timestamp": 1_700_000_000_000i64 + index as i64 * 1000,
                 "message": {"kind": "assistant", "content": message}
             });
             text.push_str(&format!("{line}\n"));

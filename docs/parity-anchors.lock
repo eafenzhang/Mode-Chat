@@ -1,4 +1,4 @@
-Cargo.toml:25|version = "0.7.0"
+Cargo.toml:25|version = "0.8.0"
 crates/automation-schedule/src/cron.rs:1|//! 五段/六段/七段 cron 解析与下次/上次触发计算。
 crates/automation-schedule/src/cron.rs:49|pub fn parse(pattern: &str) -> Result<Self, String> {
 crates/bots-service/src/lib.rs:59|/// 已下线通道：解析阶段直接丢弃（与 TS `stripRetiredBotProviders` 同义）。
