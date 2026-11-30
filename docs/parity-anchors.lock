@@ -1,4 +1,4 @@
-Cargo.toml:25|version = "0.8.0"
+Cargo.toml:25|version = "0.8.1"
 crates/automation-schedule/src/cron.rs:1|//! 五段/六段/七段 cron 解析与下次/上次触发计算。
 crates/automation-schedule/src/cron.rs:49|pub fn parse(pattern: &str) -> Result<Self, String> {
 crates/bots-service/src/lib.rs:59|/// 已下线通道：解析阶段直接丢弃（与 TS `stripRetiredBotProviders` 同义）。
@@ -184,80 +184,80 @@ src/im_service.rs:155|pub enum ImQrProvider {
 src/im_service.rs:17|use bots_service::wecom_registration::{
 src/im_service.rs:183|pub struct BindCodeStore {
 src/instance.rs:16|pub struct SingleInstance {
-src/main.rs:10048|SettingsDetail::ConnectorSecret { connector_id } => {
-src/main.rs:10156|("0 9 * * *", "0 9 * * *".to_string())
-src/main.rs:10163|let cron_input = fields[4].clone();
-src/main.rs:10170|let once_hours = self
-src/main.rs:10583|SettingsDetail::AddModel {
-src/main.rs:10667|let key_input = fields[2].clone();
-src/main.rs:10983|SettingsDetail::AutomationHistory { title, runs } => {
+src/main.rs:10051|SettingsDetail::ConnectorSecret { connector_id } => {
+src/main.rs:10159|("0 9 * * *", "0 9 * * *".to_string())
+src/main.rs:10166|let cron_input = fields[4].clone();
+src/main.rs:10173|let once_hours = self
+src/main.rs:10586|SettingsDetail::AddModel {
+src/main.rs:10670|let key_input = fields[2].clone();
+src/main.rs:10986|SettingsDetail::AutomationHistory { title, runs } => {
 src/main.rs:1102|#[derive(Clone, PartialEq, Eq)]
-src/main.rs:11176|SettingsDetail::Allowlist { bot_id } => {
+src/main.rs:11179|SettingsDetail::Allowlist { bot_id } => {
 src/main.rs:1134|fn apply(&mut self, action: GoalAction, cx: &mut Context<Self>) {
-src/main.rs:11752|.filter(|bot| !bot.is_private)
-src/main.rs:11762|.filter(|bot| !bot.is_private)
-src/main.rs:11769|.filter(|bot| !bot.is_private)
-src/main.rs:12563|// ---- W3：删除隐私 Bot 后仍受保护的目录 ----
-src/main.rs:12612|SharedString::from(format!("private-archive-row-{id}"))
-src/main.rs:13165|fn permission_menu_overlay(&mut self, cx: &mut Context<Self>) -> Option<gpui::An
-src/main.rs:13495|// 测试连接：只在有 key 时出现（没 key 测了也没意义）。
-src/main.rs:14257|cx.notify();
-src/main.rs:14767|.child(settings_group(vec![
-src/main.rs:16033|Some(SettingsDetail::ConnectorSecret { connector_id: spec_id });
+src/main.rs:11755|.filter(|bot| !bot.is_private)
+src/main.rs:11765|.filter(|bot| !bot.is_private)
+src/main.rs:11772|.filter(|bot| !bot.is_private)
+src/main.rs:12566|// ---- W3：删除隐私 Bot 后仍受保护的目录 ----
+src/main.rs:12615|SharedString::from(format!("private-archive-row-{id}"))
+src/main.rs:13168|fn permission_menu_overlay(&mut self, cx: &mut Context<Self>) -> Option<gpui::An
+src/main.rs:13498|// 测试连接：只在有 key 时出现（没 key 测了也没意义）。
+src/main.rs:14260|cx.notify();
+src/main.rs:14770|.child(settings_group(vec![
+src/main.rs:16036|Some(SettingsDetail::ConnectorSecret { connector_id: spec_id });
 src/main.rs:1639|strip = strip.child(stage_action_chip(
-src/main.rs:16630|cx.notify();
-src/main.rs:16640|.child(ui::stat_card(
+src/main.rs:16633|cx.notify();
+src/main.rs:16643|.child(ui::stat_card(
 src/main.rs:1665|strip = strip.child(stage_action_chip(
-src/main.rs:16678|tri!("最近 {range} 天还没有用量。", "No usage in the last {range} days.")
+src/main.rs:16681|tri!("最近 {range} 天还没有用量。", "No usage in the last {range} days.")
 src/main.rs:1686|strip = strip.child(stage_action_chip(
 src/main.rs:1730|.id(SharedString::from(format!(
-src/main.rs:19081|Err(message) => {
-src/main.rs:19418|if this.screenshot_watching {
-src/main.rs:19832|fn approval_note(level: &str) -> &'static str {
-src/main.rs:19924|.filter(|bot| !bot.is_private)
-src/main.rs:20365|fn wechat_row_el(
-src/main.rs:20656|WecomRow::ToolGroup {
+src/main.rs:19084|Err(message) => {
+src/main.rs:19421|if this.screenshot_watching {
+src/main.rs:19835|fn approval_note(level: &str) -> &'static str {
+src/main.rs:19927|.filter(|bot| !bot.is_private)
+src/main.rs:20368|fn wechat_row_el(
+src/main.rs:20660|WecomRow::ToolGroup {
 src/main.rs:2102|fn cancel_subtree(&mut self, task_id: String, cx: &mut Context<Self>) {
-src/main.rs:21106|fn wechat_message_actions(
-src/main.rs:21138|action_button(format!("wecom-copy-{index}"), icons::Icon::Copy).on_click(move |_
-src/main.rs:21148|if let Some(code) = fenced_code(text) {
-src/main.rs:21170|action_button(format!("wechat-quote-{index}"), icons::Icon::MessageSquare).on_cl
-src/main.rs:21380|const SETTINGS_PAGES: [&str; 13] = [
-src/main.rs:21400|enum SettingsDetail {
+src/main.rs:21110|fn wechat_message_actions(
+src/main.rs:21142|action_button(format!("wecom-copy-{index}"), icons::Icon::Copy).on_click(move |_
+src/main.rs:21152|if let Some(code) = fenced_code(text) {
+src/main.rs:21174|action_button(format!("wechat-quote-{index}"), icons::Icon::MessageSquare).on_cl
+src/main.rs:21402|const SETTINGS_PAGES: [&str; 13] = [
+src/main.rs:21422|enum SettingsDetail {
 src/main.rs:2146|/// 重试（None）/改派（Some(owner)）：先推进台账，再让后端派发成员回合。
 src/main.rs:217|fn panel_target_width(
-src/main.rs:22150|Err(message) => this.toast(message, cx)
-src/main.rs:22886|fn kit_markdown_el(id: String, text: &str, wechat: bool, font_size: f32) -> gpui
-src/main.rs:22888|.selectable(true)
+src/main.rs:22172|Err(message) => this.toast(message, cx)
+src/main.rs:22908|fn kit_markdown_el(id: String, text: &str, wechat: bool, font_size: f32) -> gpui
+src/main.rs:22910|.selectable(true)
 src/main.rs:2312|.id(SharedString::from(format!("task-stop-{}", task_id_stop)))
 src/main.rs:234|}
 src/main.rs:2392|"task-reassign-{}"
 src/main.rs:2435|"task-reassign-{}-{}"
-src/main.rs:24568|fn main_bot_card(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+src/main.rs:24590|fn main_bot_card(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
 src/main.rs:2506|.child(dialog_field("group-name", i18n::t("名称"), &self.name))
-src/main.rs:25210|.into_any_element()
+src/main.rs:25232|.into_any_element()
 src/main.rs:255|const TRANSCRIPT_WINDOW: usize = 120;
-src/main.rs:27511|.text_size(px(ui_kit::T_LABEL))
+src/main.rs:27563|.text_size(px(ui_kit::T_LABEL))
 src/main.rs:2861|fn push_member_delta(&mut self, member: &str, delta: &str) {
 src/main.rs:2879|fn finish_member(&mut self, member: &str) {
 src/main.rs:3327|/// 用量页时间范围（天）：1/7/30/90。
 src/main.rs:3712|Tool {
-src/main.rs:4388|.filter_map(|member_id| self.roster.bot_by_id(member_id))
-src/main.rs:4389|.filter(|bot| !bot.is_private)
-src/main.rs:4709|.filter(|bot| !bot.is_private)
-src/main.rs:5633|.filter(|bot| !bot.is_private)
-src/main.rs:6032|.questions
-src/main.rs:6251|.items_center()
-src/main.rs:6528|this.submit_elicitation(request_id.clone(), cx);
-src/main.rs:6758|return;
-src/main.rs:7073|fn on_new_session_shortcut(
-src/main.rs:7391|fn on_submit_dialog(
+src/main.rs:4391|.filter_map(|member_id| self.roster.bot_by_id(member_id))
+src/main.rs:4392|.filter(|bot| !bot.is_private)
+src/main.rs:4712|.filter(|bot| !bot.is_private)
+src/main.rs:5636|.filter(|bot| !bot.is_private)
+src/main.rs:6035|.questions
+src/main.rs:6254|.items_center()
+src/main.rs:6531|this.submit_elicitation(request_id.clone(), cx);
+src/main.rs:6761|return;
+src/main.rs:7076|fn on_new_session_shortcut(
+src/main.rs:7394|fn on_submit_dialog(
 src/main.rs:751|fn sidebar_section_dot(color: Option<&str>) -> Rgba {
-src/main.rs:7800|.palette
+src/main.rs:7803|.palette
 src/main.rs:801|enum MsgKind {
 src/main.rs:803|Reasoning
-src/main.rs:9038|.filter(|bot| !bot.is_private)
-src/main.rs:9765|SettingsDetail::BotMemory { bot_id } => {
+src/main.rs:9041|.filter(|bot| !bot.is_private)
+src/main.rs:9768|SettingsDetail::BotMemory { bot_id } => {
 src/mcp_host.rs:43|pub struct McpHost {
 src/mcp_host.rs:482|.unwrap_or(0);
 src/memory_review.rs:204|pub fn parse_operations(text: &str) -> Result<Vec<ReviewOperation>, String> {

@@ -2285,7 +2285,7 @@ impl Render for GroupTasksState {
                                     {
                                         task.id.clone()
                                     } else {
-                                        task.expected_result.clone()
+                                        task_summary(&task.expected_result, 80)
                                     })),
                             ),
                     )
@@ -4213,7 +4213,10 @@ impl PilotApp {
                                 })
                                 .text_size(px(12.))
                                 .text_color(title_color)
-                                .child(SharedString::from(truncate_chars(
+                                // expected_result 常带换行（派活 prompt 的原文），
+                                // 直接截断仍会按 \n 折成多行、在 28px 行高里压住下一行。
+                                // 先压成单行再截断，保证每条任务只占一行。
+                                .child(SharedString::from(task_summary(
                                     task.expected_result.trim(),
                                     36,
                                 ))),
@@ -20595,7 +20598,8 @@ fn wechat_row_el(
                         i18n::t("思考").to_string()
                     }),
             );
-            if let Some(ms) = duration_ms {
+            // 不足 1 秒不显示：分段思考常是整块提交（0ms），「持续了 0 秒」没有信息量。
+            if let Some(ms) = duration_ms.filter(|ms| *ms >= 1000) {
                 let text = if i18n::is_en() {
                     format!("for {}", elapsed_label(ms))
                 } else {
@@ -21359,6 +21363,24 @@ fn truncate_chars(text: &str, limit: usize) -> String {
     let mut result: String = text.chars().take(limit).collect();
     result.push('…');
     result
+}
+
+/// 群任务标题摘要。
+///
+/// `expected_result` 存的是派活 prompt 原文：多行、带 `**强调**` 和 `` `路径` ``。
+/// 任务卡片/任务条只能显示一行；直接截断会保留换行，把状态徽标挤到多行中间，
+/// 看起来像排版错乱（真实台账里就有这种标题）。这里只取第一行有效文本，
+/// 去掉行内标记后再压平、截断。
+fn task_summary(text: &str, limit: usize) -> String {
+    let line = text
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or("");
+    let cleaned = line.replace("**", "").replace('`', "");
+    // 多取一个字符喂给 truncate_chars，超长时才会补省略号。
+    let flat = collapse_whitespace_prefix(cleaned.trim(), limit.saturating_add(1));
+    truncate_chars(&flat, limit)
 }
 
 /// 焦点指示：贴在元素左侧的 3px 内阴影。
@@ -26249,9 +26271,16 @@ impl PilotApp {
         let mut last_day: Option<String> = None;
         // 分组扫描跳过的下标（组内后续工具卡已随组一起进 rows）。
         let mut tool_group_skip = 0;
+        // 本回合每个成员已渲染的思考行（member → rows 下标）。引擎每个工具周期
+        // 都会单独产生一段 thinking，历史里与 tool_result 交替出现；只在相邻行
+        // 去重挡不住刷屏，必须按「用户消息 → 下一条用户消息」整个回合聚合。
+        let mut reasoning_rows: HashMap<String, usize> = HashMap::new();
         for (index, message) in chat.messages.iter().enumerate().skip(start) {
             if index < tool_group_skip {
                 continue;
+            }
+            if message.role == Role::User {
+                reasoning_rows.clear();
             }
             if message.kind == MsgKind::Tool {
                 let family = tool_render::family(&message.tool_name);
@@ -26303,6 +26332,28 @@ impl PilotApp {
                 if !self.show_thinking || message.text.trim().is_empty() {
                     continue;
                 }
+                // 同一回合、同一成员的思考段全部并进第一行：引擎每轮工具调用都会
+                // 产生一段 thinking，不合并时一回合能刷出十几行「思考 持续了 0 秒」。
+                let member_key = message.member.clone().unwrap_or_default();
+                if let Some(&row) = reasoning_rows.get(&member_key)
+                    && let Some(WecomRow::Reasoning {
+                        text,
+                        streaming,
+                        duration_ms,
+                        ..
+                    }) = rows.get_mut(row)
+                {
+                    if !text.is_empty() {
+                        text.push_str("\n\n");
+                    }
+                    text.push_str(&message.text);
+                    *streaming = *streaming || message.streaming;
+                    let merged = duration_ms.unwrap_or(0)
+                        + message.duration_ms.unwrap_or(0);
+                    *duration_ms = (merged > 0).then_some(merged);
+                    message_rows.insert(index, row);
+                    continue;
+                }
                 let key = format!(
                     "reason-{}-{}",
                     message.at,
@@ -26316,6 +26367,7 @@ impl PilotApp {
                     streaming: message.streaming,
                     duration_ms: message.duration_ms,
                 });
+                reasoning_rows.insert(member_key, rows.len() - 1);
                 message_rows.insert(index, rows.len() - 1);
                 continue;
             }
@@ -28333,6 +28385,23 @@ mod prefs_tests {
         // 空串与纯空白
         assert_eq!(collapse_whitespace_prefix("", 96), "");
         assert_eq!(collapse_whitespace_prefix("   \n\t  ", 96), "");
+    }
+
+    #[test]
+    fn task_summary_flattens_prompt_markdown() {
+        // 真实台账里的标题：首行带 ** 强调，后面还有多行产出说明。
+        assert_eq!(
+            task_summary("**#1 PRD 已落盘** ✅\n\n**产出**: `team/pm/prd.md`", 80),
+            "#1 PRD 已落盘 ✅"
+        );
+        // 首行是空行时跳到下一条有效行；行内反引号去掉、空白压平。
+        assert_eq!(
+            task_summary("\n  【#1 确认】  只评估 \n依据 `x`", 80),
+            "【#1 确认】 只评估"
+        );
+        // 超长截断，空串兜底。
+        assert_eq!(task_summary(&"x".repeat(100), 10), "xxxxxxxxxx…");
+        assert_eq!(task_summary("", 10), "");
     }
 
     #[test]
