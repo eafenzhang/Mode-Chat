@@ -215,32 +215,6 @@ pub fn read_plugin_switches(directory: &str) -> Option<(bool, bool)> {
     Some((flag(PLUGIN_BROWSER), flag(PLUGIN_COMPUTER)))
 }
 
-/// 列出 workspace 已登记的所有插件开关（按插件 id 排序；插件宿主恢复后使用）。
-#[allow(dead_code)]
-pub fn workspace_plugins(directory: &str) -> Vec<(String, bool)> {
-    let path = Path::new(directory.trim())
-        .join(".mode")
-        .join("config.json");
-    let Ok(bytes) = std::fs::read(&path) else {
-        return Vec::new();
-    };
-    let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
-        return Vec::new();
-    };
-    let Some(plugins) = value
-        .get("plugins")
-        .and_then(|plugins| plugins.get("enabledPlugins"))
-        .and_then(serde_json::Value::as_object)
-    else {
-        return Vec::new();
-    };
-    let mut rows: Vec<(String, bool)> = plugins
-        .iter()
-        .map(|(name, enabled)| (name.clone(), enabled.as_bool().unwrap_or(false)))
-        .collect();
-    rows.sort_by(|a, b| a.0.cmp(&b.0));
-    rows
-}
 
 /// 写 workspace 插件开关：只改 `plugins.enabledPlugins` 里对应键，其余字段原样保留。
 ///

@@ -34,6 +34,17 @@ cargo test                     # 152 个测试
 cargo clippy --all-targets --locked -- -D warnings
 ```
 
+> **必须补 manifest**：UI 引擎 `gpui-fast` 静态导入 `comctl32!TaskDialogIndirect`，
+> 只有 comctl32 **v6** 导出该符号。exe 缺清单时系统按 v5 加载，进程在加载器阶段
+> 就 `0xC0000139`，一行 Rust 都不会执行 —— 构建脚本跑在链接之前，补不了，所以这条
+> 是**编译后**的独立步骤：
+>
+> ```powershell
+> powershell -NoProfile -ExecutionPolicy Bypass -File scripts\embed-manifest.ps1
+> ```
+>
+> 打包脚本必须在 `cargo build` 之后调用它，否则发出去的安装包一启动就崩。
+
 打包（需要 NSIS）：
 
 ```powershell

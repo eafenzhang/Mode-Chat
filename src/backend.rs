@@ -1285,6 +1285,12 @@ async fn run_agent(
                                 let session = Arc::new(session);
                                 let path = session.path.clone();
                                 let history = crate::rpi_engine::history_entries(&path);
+                                if std::env::var("BOT_PILOT_DEBUG").is_ok() {
+                                    eprintln!(
+                                        "[srv] history key={key} n={} path={path}",
+                                        history.len()
+                                    );
+                                }
                                 if !history.is_empty() {
                                     let _ = events.send(BackendEvent::Session {
                                         key: key.clone(),

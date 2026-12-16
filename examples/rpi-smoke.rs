@@ -39,7 +39,7 @@ impl AgentEmitter for Printer {
             AgentEvent::MessageUpdate {
                 assistant_message_event,
                 ..
-            } => match assistant_message_event {
+            } => match *assistant_message_event {
                 AssistantMessageEvent::TextDelta { delta, .. } => {
                     print!("{delta}");
                     let _ = std::io::stdout().flush();

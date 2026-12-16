@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <assemblyIdentity
+      type="win32"
+      name="ModeChat"
+      version="0.8.0.0"
+      processorArchitecture="*"/>
+
+  <!--
+    comctl32 v6 声明（必须）。
+    gpui-fast 0.1.20 静态导入 comctl32!TaskDialogIndirect，该符号只有 v6 才有。
+    没有本 manifest 时 Windows 按 1809 基线加载 comctl32 v5，
+    进程在加载器阶段即 STATUS_ENTRYPOINT_NOT_FOUND (0xC0000139)，
+    任何代码都还没开始执行——所以不能靠运行时兜底。
+
+    副作用（正向）：v6 同时带来视觉样式、任务对话框与按 DPI 的控件行为。
+  -->
+  <dependency>
+    <dependentAssembly>
+      <assemblyIdentity
+          type="win32"
+          name="Microsoft.Windows.Common-Controls"
+          version="6.0.0.0"
+          processorArchitecture="*"
+          publicKeyToken="6595b64144ccf1df"
+          language="*"/>
+    </dependentAssembly>
+  </dependency>
+
+  <!-- 高 DPI：GPUI 自己按 per-monitor DPI 排版。 -->
+  <application xmlns="urn:schemas-microsoft-com:asm.v3">
+    <windowsSettings>
+      <dpiAware xmlns="http://schemas.microsoft.com/SMI/2005/WindowsSettings">true/pm</dpiAware>
+      <dpiAwareness xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">permonitorv2,permonitor</dpiAwareness>
+      <longPathAware xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">true</longPathAware>
+    </windowsSettings>
+  </application>
+
+  <!-- 支持的 OS：Win10 1809 (17763) 起，与 nsorder/平台要求一致。 -->
+  <compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1">
+    <application>
+      <supportedOS Id="{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}"/>
+    </application>
+  </compatibility>
+</assembly>

@@ -47,9 +47,13 @@ name = "bot-gpui-pilot"
 path = "src/main.rs"
 
 [dependencies]
-# UI 框架切到 gpui-kit（内部固定 gpui-pre 0.3.14 + gpui-pre-platform）。
-# 依赖名仍叫 gpui，现有 `use gpui::...` 通过 kit 的 facade 继续解析。
-gpui = { package = "gpui-kit", version = "=0.11.0", default-features = false, features = ["component"] }
+# UI 框架用 gpui-kit 0.13：引擎后端选官方 GPUI（feature `gpui-pre`，0.3.16）。
+# 为什么不用 1.0：它的 `gpui-pre` 后端依赖 crates.io 的 `gpui 0.3.0`，而该包
+# 要求 `zed-scap = 0.3.0`（不存在，仅有 0.0.8-zed），依赖解析直接失败。
+# 为什么不用 1.0 的 gpui-fast：该引擎在 Windows 上首帧呈现后交换链会停滞，
+# 后续内容更新上不了屏（表现为点击无反应），只能靠尺寸微调 workaround。
+# 依赖名仍叫 gpui，`use gpui::...` 通过 kit 的 facade 继续解析。
+gpui = { package = "gpui-kit", version = "=0.13.0", default-features = false, features = ["gpui-pre", "component"] }
 unicode-segmentation = "1"
 # 真实控制面：与 Mode Bot 壳同一套 Agent 运行时（spawn / createSession / send / subscribe）。
 # 审批判定矩阵直接复用产品纯 Rust 逻辑（ask/auto/full + allowlist）。
@@ -91,11 +95,11 @@ base64 = "0.22"
 regex = "1"
 sha2 = "0.10"
 
-# 内嵌 Agent 引擎：pi-rust（MIT），固定到 v0.26.1 的提交，避免上游漂移。
-rpi-agent = { git = "https://github.com/bigfish1913/pi-rust", rev = "29d86869e3eb4c245d204053510b04a208a230a1" }
-rpi-ai = { git = "https://github.com/bigfish1913/pi-rust", rev = "29d86869e3eb4c245d204053510b04a208a230a1", features = ["providers"] }
-rpi-harness = { git = "https://github.com/bigfish1913/pi-rust", rev = "29d86869e3eb4c245d204053510b04a208a230a1" }
-rpi-tools = { git = "https://github.com/bigfish1913/pi-rust", rev = "29d86869e3eb4c245d204053510b04a208a230a1" }
+# 内嵌 Agent 引擎：pi-rust（MIT），固定到 v1.2.1 的提交，避免上游漂移。
+rpi-agent = { git = "https://github.com/bigfish1913/pi-rust", rev = "95dc200cea3036c89ac900e168b00b4b071d308f" }
+rpi-ai = { git = "https://github.com/bigfish1913/pi-rust", rev = "95dc200cea3036c89ac900e168b00b4b071d308f", features = ["providers"] }
+rpi-harness = { git = "https://github.com/bigfish1913/pi-rust", rev = "95dc200cea3036c89ac900e168b00b4b071d308f" }
+rpi-tools = { git = "https://github.com/bigfish1913/pi-rust", rev = "95dc200cea3036c89ac900e168b00b4b071d308f" }
 futures = "0.3"
 async-trait = "0.1"
 tokio-tungstenite = "0.24"
@@ -107,3 +111,12 @@ reqwest012 = { package = "reqwest", version = "0.12", default-features = false, 
 
 [build-dependencies]
 embed-resource = "3"
+
+# 调试构建也保留可用的渲染性能（参考 Orbit 的做法）：依赖（GPUI 尤甚）用
+# opt-level 1，应用 crate 保持 0，回栈仍是完整 debug info。
+# 注意：首次切换会让 debug 依赖全量重编一次。
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package.bot-gpui-pilot]
+opt-level = 0

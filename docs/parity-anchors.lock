@@ -94,15 +94,15 @@ src/automations.rs:218|.map_err(|error| error.to_string());
 src/automations.rs:224|
 src/automations.rs:83|workspace_path: &str
 src/backend.rs:144|pub struct ElicitationCard {
-src/backend.rs:1647|let internal = member_session_key(&spec.group_key, &member.member_id);
-src/backend.rs:1752|let parsed = bot_team::mentions::parse_mentions(&text, &member_pairs);
-src/backend.rs:1760|let chosen: Vec<usize> = if !mentioned.is_empty() {
-src/backend.rs:1762|} else if parsed.everyone || spec.info.responder_policy.trim() == "all" {
-src/backend.rs:1808|goal_prompt: crate::data::group_goal_prompt(&spec.info.group_id)
+src/backend.rs:1647|member.is_admin
+src/backend.rs:1752|// 无人点名时按回应策略（all=全员，其余=管理员，无管理员回落首成员）。
+src/backend.rs:1760|.members
+src/backend.rs:1762|.enumerate()
+src/backend.rs:1808|member_talked.insert(internal.clone());
 src/backend.rs:191|Delta {
 src/backend.rs:194|}
-src/backend.rs:2504|pub fn member_session_key(group_key: &str, member_id: &str) -> String {
-src/backend.rs:2560|session_id: Option<String>
+src/backend.rs:2504|let end = rest.find("\n\n请直接写").unwrap_or(rest.len());
+src/backend.rs:2588|async fn run_memory_review(
 src/backend.rs:320|/// 建一个内嵌 rpi 会话（新会话/恢复历史共用）。
 src/backend.rs:335|.ok_or_else(|| "未选择模型：请先在右栏或设置里为这个 Bot 选一个模型".to_string())?;
 src/backend.rs:345|context_window
@@ -115,10 +115,10 @@ src/bot_tools.rs:69|"whoami"
 src/bot_tools.rs:78|"list_bots"
 src/bot_tools.rs:87|"message_bot"
 src/browser_tools.rs:33|const MAX_SESSIONS: usize = 4;
-src/browser_tools.rs:445|pub fn tools(identity: &str) -> Vec<HarnessTool> {
-src/browser_tools.rs:450|"browser_open"
+src/browser_tools.rs:445|scope
+src/browser_tools.rs:450|"properties": {"selector": {"type": "string"}}
 src/browser_tools.rs:46|fn session_key(scope: &str) -> String {
-src/browser_tools.rs:651|"browser_close"
+src/browser_tools.rs:651|: document.querySelector(sel);
 src/capabilities.rs:15|pub fn rows() -> Vec<CapabilityRow> {
 src/composer_input.rs:16|gpui::actions!(composer, [Send, SendSecondary]);
 src/computer_tools.rs:100|pub fn tools(identity: &str) -> Vec<HarnessTool> {
@@ -126,32 +126,32 @@ src/computer_tools.rs:252|}
 src/connectors.rs:38|pub fn missing_secrets(spec: &ConnectorSpec, configured: &[String]) -> Vec<&'sta
 src/cua_tree.rs:272|pub fn tools(identity: &str) -> Vec<HarnessTool> {
 src/cua_tree.rs:320|
-src/data.rs:1386|} else if !enabled {
-src/data.rs:1393|write_provider_value(&value)
-src/data.rs:1563|let path = PathBuf::from(path);
+src/data.rs:1386|/// 拆出来是为了可测——文件版会读全局配置，测试并行时会互相干扰。
+src/data.rs:1393|if model_id.is_empty() {
+src/data.rs:1563|.and_then(|path| std::fs::read(&path).ok())
 src/data.rs:17|pub struct ModelSpec {
 src/data.rs:175|let new_id = record.id.clone();
-src/data.rs:1854|.filter(|value| !value.is_empty())
-src/data.rs:1873|let id = uuid::Uuid::new_v4().to_string();
-src/data.rs:1906|next.directory = directory;
-src/data.rs:2352|reasoning_level: Option<String>
-src/data.rs:2676|// SAFETY: 收尾，避免影响后续用例。
-src/data.rs:289|/// 做隔离，如果这里仍回落到 `~/.mode-bot`，`remember` 写下的记忆会静默落进用户的
-src/data.rs:349|// 产品只支持这四个本地引擎（全部走 ACP 适配层）；不再探测 Claude/Codex/Gemini 等。
-src/data.rs:356|fn find_command(command: &str) -> Option<String> {
+src/data.rs:1854|.ok_or_else(|| "写入后名册里找不到新群聊".to_string())
+src/data.rs:1873|let approval_override = record.approval_override.clone();
+src/data.rs:1891|pub fn delete_group(id: &str) -> Result<(), String> {
+src/data.rs:2352|role: self.role.trim().to_string()
+src/data.rs:2676|assert_eq!(entries.len(), 1, "编辑不能新增条目");
+src/data.rs:289|let path = data_root().join("v2").join("teammates.json");
+src/data.rs:349|/// 探测本机 Agent 引擎（只读 PATH；用于设置 → 本地 Agent 页）。
+src/data.rs:350|pub fn local_agents() -> Vec<LocalAgentInfo> {
+src/data.rs:356|command
 src/data.rs:37|pub is_main: bool
-src/data.rs:376|pub fn local_agents() -> Vec<LocalAgentInfo> {
-src/data.rs:392|return Err("团队记忆根不可用".to_string());
+src/data.rs:391|pub fn group_memory_context(group_id: &str, manual: &str) -> String {
+src/data.rs:392|let mut memory = manual.trim().to_string();
 src/data.rs:40|pub pinned: bool
-src/data.rs:409|pub fn group_memory_root(group_id: &str) -> Option<PathBuf> {
+src/data.rs:409|pub fn team_memory_entries() -> Vec<bots_service::memory_store::MemoryEntry> {
 src/data.rs:41|pub model: Option<ModelSpec>
-src/data.rs:415|/// 群聊记忆：groups.json 里手写的 `memory` + 自动回顾写入的文件记忆。
 src/data.rs:46|pub instructions: String
-src/data.rs:532|fn undo_memory_in(root: &Path) -> Result<String, String> {
+src/data.rs:532|// `resolve_memory_root` 自带 slug 回退，所以老 Bot 目录里的历史记忆**不用迁移**
 src/data.rs:6|//! - 否则 `{home}/.mode-bot/.mode`（产品默认）。
-src/data.rs:608|pub fn delete_bot_memory(bot_id: &str, file: &str) -> Result<(), String> {
 src/data.rs:62|pub name: String
-src/data.rs:682|let mut file = serde_json::from_slice::<bot_team::teammate::TeammatesFile>(&byte
+src/data.rs:682|let file = bot_team::teammate::validate_teammates_file(file)?;
+src/data.rs:698|pub fn delete_bot(id: &str) -> Result<(), String> {
 src/data.rs:79|pub groups: Vec<Group>
 src/data.rs:90|fn check_chief_private(is_private: bool, is_chief: bool) -> Result<(), String> {
 src/data.rs:98|fn demote_other_chiefs(file: &mut bot_team::teammate::TeammatesFile, keep_id: &s
@@ -184,80 +184,80 @@ src/im_service.rs:155|pub enum ImQrProvider {
 src/im_service.rs:17|use bots_service::wecom_registration::{
 src/im_service.rs:183|pub struct BindCodeStore {
 src/instance.rs:16|pub struct SingleInstance {
-src/main.rs:10051|SettingsDetail::ConnectorSecret { connector_id } => {
-src/main.rs:10159|("0 9 * * *", "0 9 * * *".to_string())
-src/main.rs:10166|let cron_input = fields[4].clone();
-src/main.rs:10173|let once_hours = self
-src/main.rs:10586|SettingsDetail::AddModel {
-src/main.rs:10670|let key_input = fields[2].clone();
-src/main.rs:10986|SettingsDetail::AutomationHistory { title, runs } => {
-src/main.rs:1102|#[derive(Clone, PartialEq, Eq)]
-src/main.rs:11179|SettingsDetail::Allowlist { bot_id } => {
-src/main.rs:1134|fn apply(&mut self, action: GoalAction, cx: &mut Context<Self>) {
-src/main.rs:11755|.filter(|bot| !bot.is_private)
-src/main.rs:11765|.filter(|bot| !bot.is_private)
-src/main.rs:11772|.filter(|bot| !bot.is_private)
-src/main.rs:12566|// ---- W3：删除隐私 Bot 后仍受保护的目录 ----
-src/main.rs:12615|SharedString::from(format!("private-archive-row-{id}"))
-src/main.rs:13168|fn permission_menu_overlay(&mut self, cx: &mut Context<Self>) -> Option<gpui::An
-src/main.rs:13498|// 测试连接：只在有 key 时出现（没 key 测了也没意义）。
-src/main.rs:14260|cx.notify();
-src/main.rs:14770|.child(settings_group(vec![
-src/main.rs:16036|Some(SettingsDetail::ConnectorSecret { connector_id: spec_id });
-src/main.rs:1639|strip = strip.child(stage_action_chip(
-src/main.rs:16633|cx.notify();
-src/main.rs:16643|.child(ui::stat_card(
-src/main.rs:1665|strip = strip.child(stage_action_chip(
-src/main.rs:16681|tri!("最近 {range} 天还没有用量。", "No usage in the last {range} days.")
-src/main.rs:1686|strip = strip.child(stage_action_chip(
-src/main.rs:1730|.id(SharedString::from(format!(
-src/main.rs:19084|Err(message) => {
-src/main.rs:19421|if this.screenshot_watching {
-src/main.rs:19835|fn approval_note(level: &str) -> &'static str {
-src/main.rs:19927|.filter(|bot| !bot.is_private)
-src/main.rs:20368|fn wechat_row_el(
-src/main.rs:20660|WecomRow::ToolGroup {
-src/main.rs:2102|fn cancel_subtree(&mut self, task_id: String, cx: &mut Context<Self>) {
-src/main.rs:21110|fn wechat_message_actions(
-src/main.rs:21142|action_button(format!("wecom-copy-{index}"), icons::Icon::Copy).on_click(move |_
-src/main.rs:21152|if let Some(code) = fenced_code(text) {
-src/main.rs:21174|action_button(format!("wechat-quote-{index}"), icons::Icon::MessageSquare).on_cl
-src/main.rs:21402|const SETTINGS_PAGES: [&str; 13] = [
-src/main.rs:21422|enum SettingsDetail {
-src/main.rs:2146|/// 重试（None）/改派（Some(owner)）：先推进台账，再让后端派发成员回合。
-src/main.rs:217|fn panel_target_width(
-src/main.rs:22172|Err(message) => this.toast(message, cx)
-src/main.rs:22908|fn kit_markdown_el(id: String, text: &str, wechat: bool, font_size: f32) -> gpui
-src/main.rs:22910|.selectable(true)
-src/main.rs:2312|.id(SharedString::from(format!("task-stop-{}", task_id_stop)))
-src/main.rs:234|}
-src/main.rs:2392|"task-reassign-{}"
-src/main.rs:2435|"task-reassign-{}-{}"
-src/main.rs:24590|fn main_bot_card(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
-src/main.rs:2506|.child(dialog_field("group-name", i18n::t("名称"), &self.name))
-src/main.rs:25232|.into_any_element()
-src/main.rs:255|const TRANSCRIPT_WINDOW: usize = 120;
-src/main.rs:27563|.text_size(px(ui_kit::T_LABEL))
-src/main.rs:2861|fn push_member_delta(&mut self, member: &str, delta: &str) {
-src/main.rs:2879|fn finish_member(&mut self, member: &str) {
-src/main.rs:3327|/// 用量页时间范围（天）：1/7/30/90。
-src/main.rs:3712|Tool {
-src/main.rs:4391|.filter_map(|member_id| self.roster.bot_by_id(member_id))
-src/main.rs:4392|.filter(|bot| !bot.is_private)
-src/main.rs:4712|.filter(|bot| !bot.is_private)
-src/main.rs:5636|.filter(|bot| !bot.is_private)
-src/main.rs:6035|.questions
-src/main.rs:6254|.items_center()
-src/main.rs:6531|this.submit_elicitation(request_id.clone(), cx);
-src/main.rs:6761|return;
-src/main.rs:7076|fn on_new_session_shortcut(
-src/main.rs:7394|fn on_submit_dialog(
-src/main.rs:751|fn sidebar_section_dot(color: Option<&str>) -> Rgba {
-src/main.rs:7803|.palette
-src/main.rs:801|enum MsgKind {
-src/main.rs:803|Reasoning
-src/main.rs:9041|.filter(|bot| !bot.is_private)
-src/main.rs:9768|SettingsDetail::BotMemory { bot_id } => {
+src/main.rs:10185|let _ = clear;
+src/main.rs:10292|("例如：每日简报", String::new())
+src/main.rs:10299|let title_input = fields[0].clone();
+src/main.rs:10306|let advanced = flags[1];
+src/main.rs:10723|SettingsDetail::AddModel {
+src/main.rs:10806|let name_input = fields[1].clone();
+src/main.rs:1112|#[derive(Clone, PartialEq, Eq)]
+src/main.rs:11123|SettingsDetail::AutomationHistory { title, runs } => {
+src/main.rs:11316|SettingsDetail::Allowlist { bot_id } => {
+src/main.rs:1144|fn apply(&mut self, action: GoalAction, cx: &mut Context<Self>) {
+src/main.rs:11888|let bots: Vec<(String, String, String)> = self
+src/main.rs:11898|let member_ids: Vec<String> = self
+src/main.rs:11905|let admin_id = self
+src/main.rs:12709|// ---- W3：删除隐私 Bot 后仍受保护的目录 ----
+src/main.rs:12757|crate::ui_kit::button_ghost(
+src/main.rs:13310|/// 输入框权限菜单：三档审批策略，点选即写回当前 Bot。
+src/main.rs:13641|// 测试连接：只在有 key 时出现（没 key 测了也没意义）。
+src/main.rs:14399|eprintln!("[settings] 恢复 Bot 失败：{message}");
+src/main.rs:14909|body
+src/main.rs:16178|this.settings_detail =
+src/main.rs:1649|strip = strip.child(stage_action_chip(
+src/main.rs:1675|strip = strip.child(stage_action_chip(
+src/main.rs:16796|mode == self.usage_group
+src/main.rs:16806|div()
+src/main.rs:16959|if no_turns || zero_tokens {
+src/main.rs:1696|strip = strip.child(stage_action_chip(
+src/main.rs:1740|.id(SharedString::from(format!(
+src/main.rs:19424|if let Err(message) = data::delete_group(group_id) {
+src/main.rs:19763|fn toggle_voice_typing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+src/main.rs:20161|.child(SharedString::from(reason.to_string()))
+src/main.rs:20253|/// 群成员计数排除隐私 Bot（它们在群聊里永远不可见/不可派活）。
+src/main.rs:20711|row: &WecomRow
+src/main.rs:21000|// 私聊没有成员头像：与助手正文左缘对齐，别再额外缩进。
+src/main.rs:2112|fn cancel_subtree(&mut self, task_id: String, cx: &mut Context<Self>) {
+src/main.rs:21486|///
+src/main.rs:21544|this.toast(i18n::t("已复制代码"), cx);
+src/main.rs:21554|let weak_quote = weak.clone();
+src/main.rs:2156|/// 重试（None）/改派（Some(owner)）：先推进台账，再让后端派发成员回合。
+src/main.rs:21572|/// 抽取消息里的 ``` 围栏代码块（多个块用空行连接）；没有就返回 None。
+src/main.rs:21786|const SETTINGS_PAGES: [&str; 13] = [
+src/main.rs:218|fn panel_target_width(
+src/main.rs:21802|/// 设置页的二级详情面板（统一渲染成居中弹窗）。
+src/main.rs:22530|let ToolScopeText {
+src/main.rs:2322|.id(SharedString::from(format!("task-stop-{}", task_id_stop)))
+src/main.rs:23272|return Some(option.option_id.clone());
+src/main.rs:23292|fn kit_markdown_el(id: String, text: &str, wechat: bool, font_size: f32) -> gpui
+src/main.rs:235|}
+src/main.rs:2402|"task-reassign-{}"
+src/main.rs:2445|"task-reassign-{}-{}"
+src/main.rs:24976|_ => ungrouped.push(entry)
+src/main.rs:2516|.child(dialog_field("group-name", i18n::t("名称"), &self.name))
+src/main.rs:256|const TRANSCRIPT_WINDOW: usize = 120;
+src/main.rs:25636|.flex()
+src/main.rs:27969|.hover(|style| style.bg(wechat_theme::nav_item_hover_bg()))
+src/main.rs:2871|fn push_member_delta(&mut self, member: &str, delta: &str) {
+src/main.rs:2889|fn finish_member(&mut self, member: &str) {
+src/main.rs:3340|/// 用量页时间范围（天）：1/7/30/90。
+src/main.rs:3732|Tool {
+src/main.rs:4425|let members: Vec<GroupMember> = group
+src/main.rs:4431|let workspace = match &group.directory {
+src/main.rs:4760|let member_pairs: Vec<(String, String)> = group
+src/main.rs:5769|let member_pairs: Vec<(String, String)> = group
+src/main.rs:6191|fn question_cards(&self, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
+src/main.rs:6410|fn elicitation_cards(&self, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
+src/main.rs:6664|.items_center()
+src/main.rs:6917|fn approval_cards(&self, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
+src/main.rs:7212|/// Ctrl+N：与右栏「新会话」同一条路径（仅私聊；群聊没有新会话语义）。
+src/main.rs:7548|fn on_find_shortcut(&mut self, _: &FindShortcut, window: &mut Window, cx: &mut C
+src/main.rs:756|fn sidebar_section_dot(color: Option<&str>) -> Rgba {
+src/main.rs:7939|let query = self
+src/main.rs:806|enum MsgKind {
+src/main.rs:808|Reasoning
+src/main.rs:9174|let mut names: Vec<String> = group
+src/main.rs:9905|SettingsDetail::BotMemory { bot_id } => {
 src/mcp_host.rs:43|pub struct McpHost {
 src/mcp_host.rs:482|.unwrap_or(0);
 src/memory_review.rs:204|pub fn parse_operations(text: &str) -> Result<Vec<ReviewOperation>, String> {
@@ -275,30 +275,29 @@ src/privacy.rs:201|pub fn precheck(
 src/privacy.rs:51|pub fn archived_private_bots() -> Vec<ArchivedPrivateBot> {
 src/privacy.rs:80|pub fn archive_private_bot(id: &str, name: &str, directory: &str) -> Result<(), 
 src/privacy.rs:98|pub fn release_archive(id: &str) -> Result<(), String> {
-src/rpi_engine.rs:1032|let mut input_tokens = 0i64;
-src/rpi_engine.rs:1108|pub async fn open(options: OpenOptions) -> Result<Self, String> {
-src/rpi_engine.rs:1320|/// 回合进行中插话：交给 lane 的 steering 队列，在当前工具批次之后
-src/rpi_engine.rs:1344|});
+src/rpi_engine.rs:1032|max_retries
+src/rpi_engine.rs:1113|pub async fn open(options: OpenOptions) -> Result<Self, String> {
+src/rpi_engine.rs:1339|pub async fn steer(&self, text: String, images: Vec<ImageContent>) {
+src/rpi_engine.rs:1344|blocks.extend(images.into_iter().map(rpi_ai::types::Content::Image));
 src/rpi_engine.rs:144|let limits = crate::model_limits::read(&spec.provider_id, &spec.model_id);
 src/rpi_engine.rs:147|model.max_tokens = max_tokens.max(1) as u64;
-src/rpi_engine.rs:1611|out
-src/rpi_engine.rs:1650|if matches!(
-src/rpi_engine.rs:1664|continue;
-src/rpi_engine.rs:1794|pub struct GroupedUsage {
-src/rpi_engine.rs:1985|#[allow(dead_code)]
-src/rpi_engine.rs:2126|accumulate_usage(&text, summary);
-src/rpi_engine.rs:2198|name: "ask_user_question".to_string()
-src/rpi_engine.rs:327|pub fn sessions_root() -> PathBuf {
-src/rpi_engine.rs:338|pub fn system_prompt_for(workspace: &Path) -> String {
-src/rpi_engine.rs:346|pub fn system_prompt_for_bot(workspace: &Path, bot_id: Option<&str>, context_win
-src/rpi_engine.rs:364|let own = crate::data::bot_memory_context(bot_id, budget);
-src/rpi_engine.rs:371|}
-src/rpi_engine.rs:373|fn tool_set(workspace: &Path) -> Vec<HarnessTool> {
-src/rpi_engine.rs:428|pub fn hook(self: &Arc<Self>) -> BeforeToolCall {
-src/rpi_engine.rs:441|async fn decide(
-src/rpi_engine.rs:461|let cross_dir = crate::privacy::precheck(&tool_name, &args, self.bot_id.as_deref
-src/rpi_engine.rs:513|async fn ask_permission(
-src/rpi_engine.rs:541|options: {
+src/rpi_engine.rs:1664|member: None
+src/rpi_engine.rs:1675|pub fn search_sessions(query: &str, limit: usize) -> Vec<crate::session_db::Sear
+src/rpi_engine.rs:1714|collect_search(&path, needle, limit, private_workspaces, out);
+src/rpi_engine.rs:1794|let Some(byte_pos) = lower.find(needle) else {
+src/rpi_engine.rs:1985|out.total.turns += 1;
+src/rpi_engine.rs:2126|let Some(message) = value.get("message") else {
+src/rpi_engine.rs:2236|name: "ask_user_question".to_string()
+src/rpi_engine.rs:327|.ok()?;
+src/rpi_engine.rs:351|pub fn system_prompt_for_bot(workspace: &Path, bot_id: Option<&str>, context_win
+src/rpi_engine.rs:364|prompt.push_str("\n\n团队记忆：\n");
+src/rpi_engine.rs:371|prompt.push_str("\n\n我的记忆（跨会话保留，可用 forget 删除）：\n");
+src/rpi_engine.rs:378|fn tool_set(workspace: &Path) -> Vec<HarnessTool> {
+src/rpi_engine.rs:428|/// 热更新审批档：下一轮工具调用立即按新档位判断。
+src/rpi_engine.rs:441|gate.decide(tool_name, request_id, args, signal).await
+src/rpi_engine.rs:461|.lock()
+src/rpi_engine.rs:518|async fn ask_permission(
+src/rpi_engine.rs:541|event: SessionEvent::Permission(PermissionPrompt {
 src/schedule_builder.rs:179|pub fn describe(when: &When) -> String {
 src/schedule_builder.rs:19|pub enum When {
 src/schedule_builder.rs:56|pub fn to_request(when: &When, now_ms: i64, offset_secs: i32) -> Result<Schedule
@@ -313,10 +312,10 @@ src/theme.rs:143|///
 src/theme.rs:499|pub const RADIUS_BUBBLE: f32 = 18.0;
 src/tool_render.rs:26|pub fn family(name: &str) -> ToolFamily {
 src/tool_render.rs:68||| has("browser")
-src/ui_kit.rs:129|fn pointer(mut self) -> Self {
+src/ui_kit.rs:129|/// 视觉零变化，可逐页替换。
 src/ui_kit.rs:26|pub const S1: f32 = 4.;
-src/ui_kit.rs:407|button_state(id, text, false)
-src/ui_kit.rs:455|button_ghost_state(id, text, false)
+src/ui_kit.rs:407|/// 并不能可靠地把它们「覆盖掉」——hover 是叠加的，后加的那条只是又叠了一层，
+src/ui_kit.rs:455|disabled: bool
 src/update.rs:212|pub fn download_and_stage(target: &Target) -> Result<StagedUpdate, String> {
 src/update.rs:355|pub fn spawn_swap_and_restart(current_exe: &Path, staged: &StagedUpdate) -> Resu
 src/update.rs:69|pub fn check(timeout: Duration) -> Check {

@@ -374,22 +374,7 @@ pub async fn screenshot_png(scope: &str) -> Result<Vec<u8>, String> {
         .map_err(|error| format!("截图解码失败：{error}"))
 }
 
-/// 进程退出前清空所有浏览器会话（profile 目录保留）。
-#[allow(dead_code)]
-pub async fn close_all() {
-    let map = session_map().await;
-    let mut guard = map.lock().await;
-    guard.clear();
-}
 
-/// 该 Bot 的 profile 目录（设置页展示用，契约 §2.10）。
-#[allow(dead_code)]
-pub fn profile_dir(scope: &str) -> PathBuf {
-    data_root()
-        .join("runtime")
-        .join("browser-profiles")
-        .join(session_key(scope))
-}
 
 #[derive(Clone, Copy)]
 enum Action {

@@ -103,6 +103,7 @@ use std::time::Duration;
 use gpui::AnimationExt as _;
 use gpui::component::WindowExt as _;
 use gpui::component::scroll::ScrollableElement as _;
+use gpui::component::tooltip::Tooltip;
 use gpui::prelude::*;
 use gpui::size;
 use gpui::{
@@ -253,6 +254,10 @@ fn apply_panel_width(window: &mut Window, target: Option<f32>) {
 const TITLEBAR_HEIGHT: f32 = 28.0;
 /// transcript 每次渲染的消息窗口（「显示更早」按同样步长增大）。
 const TRANSCRIPT_WINDOW: usize = 120;
+/// transcript 未测量行的估算行高（含行距）：只用于滚动条量程，
+/// 实测后按真实高度替换。气泡/卡片高度差异很大，这里取「一行正文 + 内边距」
+/// 的中间值，偏大偏小都只会让滚动条拇指略长或略短，不会影响滚动位置。
+const TRANSCRIPT_ESTIMATED_ROW_HEIGHT: f32 = 84.;
 
 /// 本地 UI 偏好文件（与主题共用 prefs.json，保留既有键）。
 fn ui_prefs_path() -> std::path::PathBuf {
@@ -936,6 +941,9 @@ struct ChatState {
     transcript_limit: usize,
     /// 未读回合计数（非当前会话收到助手回复时累加；切换过去即清零）。
     unread: usize,
+    /// 回合在后台结束、用户还没打开看过（Orbit 的 "Needs review"）。
+    /// 与 `unread` 的区别：这是「有结果等你确认」的语义，打开会话即清除。
+    needs_review: bool,
     /// 会话待办（只读自会话库；Ready/History/Done 时刷新）。
     todos: Vec<session_db::TodoItem>,
     /// 会话累计用量（同上）。
@@ -994,6 +1002,8 @@ struct QueuedSend {
     payload: String,
     attachments: Vec<backend::AttachmentUpload>,
     attachment_names: Vec<String>,
+    /// 与 `attachments` 对齐的本地预览路径（「编辑」取回后图片缩略图不丢）。
+    attachment_previews: Vec<Option<std::path::PathBuf>>,
 }
 
 /// 会话内查找：只搜正文消息，当前命中用行底色标出。
@@ -3324,6 +3334,9 @@ struct PilotApp {
     /// 顶部四张卡也读它的 `total`，这样卡片和下方明细吃的是同一个 `usage_range`，
     /// 不会出现「卡片是全库累计、明细说这个范围没数据」的自相矛盾。
     usage_grouped_view: Option<crate::rpi_engine::GroupedUsage>,
+    /// 用量扫描是否在后台跑：扫描全库 JSONL（可达数百 MB）不能占 UI 线程，
+    /// 首次进用量页先出 loading，扫描完成后回填 `usage_grouped_view`。
+    usage_loading: bool,
     /// 用量页时间范围（天）：1/7/30/90。
     usage_range: usize,
     /// 用量页分组口径：0 = 不分组，1 = 按 Bot，2 = 按模型。
@@ -3415,6 +3428,9 @@ struct PilotApp {
     palette: Option<PaletteState>,
     /// 轻提示（底部居中，2.5 秒自动消失）：字符串 + 该条的唯一序号用于过期判断。
     pending_notifications: Vec<String>,
+    /// 最近一条提示文本：给 LiveRegion 做无障碍播报（视觉提示 2.5 秒就消失，
+    /// 读屏用户听不到，需要独立的状态区）。
+    announced_status: SharedString,
     /// 需要在下一次渲染（有 window）时打开搜索对话框。
     pending_find: bool,
     /// 首帧是否已把焦点交给输入框（无障碍底线：启动即可直接打字/用快捷键）。
@@ -3545,6 +3561,8 @@ enum DetailMenuAction {
     UnassignSection(String),
     ToggleMute(String, bool),
     ShareConversation(String),
+    /// 把当前会话复制成一个新分支（引擎 fork_typed），原会话不动。
+    ForkSession(String),
     ExportConversation(String),
     ImportMarkdown(String),
     /// 打开（或复用）当前 Bot 的 `/side` 旁路会话输入框。
@@ -3658,6 +3676,8 @@ struct WecomEntry {
     active: bool,
     muted: bool,
     member_ids: Vec<String>,
+    /// 后台回合结束、还没打开看过（侧栏「待复查」标记）。
+    needs_review: bool,
     /// idle / working / waiting / error（侧栏状态点）。
     status: &'static str,
 }
@@ -3820,7 +3840,10 @@ impl PilotApp {
 
         let (muted, topmost, pinned_settings, right_panel_open) = load_ui_prefs();
         let wechat_scroller = cx.new(|cx| {
+            // 未测量的行先按典型高度估算：否则首屏滚动条量程只覆盖已渲染的
+            // 那几行，拖到底也到不了真正的结尾。测量后按实测高度替换。
             gpui::component::message_scroller::MessageScrollerState::new(0, cx)
+                .with_uniform_item_height(px(TRANSCRIPT_ESTIMATED_ROW_HEIGHT))
         });
         let app = Self {
             input,
@@ -3843,8 +3866,13 @@ impl PilotApp {
             connector_category: None,
             _connector_search_sub: connector_search_sub,
             search_open: false,
-            settings_open: false,
-            settings_tab: 0,
+            // 调试直达：BOT_PILOT_OPEN_SETTINGS=<下标> 启动即打开设置页。
+            // 只用于自动化验图（无人值守截图），不影响正常启动（未设置时行为不变）。
+            settings_open: std::env::var("BOT_PILOT_OPEN_SETTINGS").is_ok(),
+            settings_tab: std::env::var("BOT_PILOT_OPEN_SETTINGS")
+                .ok()
+                .and_then(|raw| raw.trim().parse::<usize>().ok())
+                .unwrap_or(0),
             bot_team_tab: 0,
             connection_tab: 0,
             settings_focus: cx.focus_handle(),
@@ -3884,6 +3912,7 @@ impl PilotApp {
             menu_focus: cx.focus_handle(),
             automations_view: None,
             usage_grouped_view: None,
+            usage_loading: false,
             usage_range: 7,
             usage_group: 0,
             schedule_when: 1,
@@ -3918,6 +3947,7 @@ impl PilotApp {
             find_seq: 0,
             palette: None,
             pending_notifications: Vec::new(),
+            announced_status: SharedString::default(),
             pending_find: false,
             focus_bootstrapped: false,
             first_frame_logged: false,
@@ -3987,7 +4017,12 @@ impl PilotApp {
             backend,
             scroll: ScrollHandle::new(),
             right_panel_open,
-            panel_restore_width: None,
+            // 启动时右栏是展开的：基准宽度就是最小宽度，关栏时才能正确减回去。
+            panel_restore_width: if right_panel_open {
+                Some(WINDOW_MIN_W)
+            } else {
+                None
+            },
             right_panel_anim: if right_panel_open { 1. } else { 0. },
             panel_anim_target: if right_panel_open { 1. } else { 0. },
         };
@@ -4033,6 +4068,7 @@ impl PilotApp {
             }
             if let Some(chat) = self.chats.get_mut(&key) {
                 chat.unread = 0;
+                chat.needs_review = false;
             }
             if !self.browser_recents.contains_key(&bot.id) {
                 let recents = load_browser_recents(&bot.id);
@@ -4304,6 +4340,7 @@ impl PilotApp {
             }
             if let Some(chat) = self.chats.get_mut(&key) {
                 chat.unread = 0;
+                chat.needs_review = false;
             }
             self.restore_draft(&key, cx);
             self.refresh_group_task_bar(&group_id);
@@ -4533,6 +4570,21 @@ impl PilotApp {
     }
 
     fn apply_event(&mut self, event: BackendEvent, cx: &mut Context<Self>) {
+        if std::env::var("BOT_PILOT_DEBUG").is_ok() {
+            match &event {
+                BackendEvent::Session { key, event } => {
+                    let tag = match event {
+                        SessionEvent::History(entries) => format!("history({})", entries.len()),
+                        SessionEvent::Ready { .. } => "ready".to_string(),
+                        SessionEvent::Error { message, .. } => format!("error({message})"),
+                        _ => "session".to_string(),
+                    };
+                    eprintln!("[evt] key={key} {tag}");
+                }
+                BackendEvent::Status(text) => eprintln!("[evt] status={text}"),
+                _ => {}
+            }
+        }
         match event {
             BackendEvent::Status(text) => self.backend_status = text,
             BackendEvent::Task { record } => {
@@ -4958,6 +5010,8 @@ impl PilotApp {
                         chat.finish_reasoning(member.as_deref());
                         if !active {
                             chat.unread = chat.unread.saturating_add(1);
+                            // 后台回合结束：标记「待复查」，打开会话即清除。
+                            chat.needs_review = true;
                         }
                         match &member {
                             Some(name) => chat.finish_member(name),
@@ -5493,7 +5547,7 @@ impl PilotApp {
                 full = true;
             } else {
                 let attachments = std::mem::take(&mut chat.pending_attachments);
-                chat.pending_attachment_previews.clear();
+                let attachment_previews = std::mem::take(&mut chat.pending_attachment_previews);
                 let attachment_names = attachments
                     .iter()
                     .map(|attachment| attachment.file_name.clone())
@@ -5504,6 +5558,7 @@ impl PilotApp {
                     payload,
                     attachments,
                     attachment_names,
+                    attachment_previews,
                 });
                 accepted = true;
             }
@@ -5518,6 +5573,87 @@ impl PilotApp {
             self.toast(i18n::t("已加入队列，回复结束后自动发送"), cx);
             cx.notify();
         }
+    }
+
+    /// 队列项「立即发送」：运行中作为插话送达当前回合；空闲时直接发出；
+    /// 外部 ACP 引擎没有 steering 通道，退化为移到队首。
+    fn send_queued_now(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some(key) = self.active_key() else {
+            return;
+        };
+        let is_group = key.starts_with("group:");
+        let engine_mode = self.current_engine_is_mode();
+        let (interject, members, payload, attachments) = {
+            let Some(chat) = self.chats.get_mut(&key) else {
+                return;
+            };
+            if index >= chat.queued.len() {
+                return;
+            }
+            let item = chat.queued.remove(index);
+            if chat.streaming && !engine_mode {
+                chat.queued.insert(0, item);
+                (false, Vec::new(), String::new(), Vec::new())
+            } else {
+                let members: Vec<String> = if is_group {
+                    chat.member_stream.keys().cloned().collect()
+                } else {
+                    Vec::new()
+                };
+                if is_group {
+                    chat.push_user_group(item.payload.clone(), Vec::new());
+                } else {
+                    chat.push_user(item.payload.clone());
+                }
+                chat.last_sent = Some(item.text.clone());
+                chat.retry = None;
+                (
+                    chat.streaming,
+                    members,
+                    item.payload,
+                    item.attachments,
+                )
+            }
+        };
+        if !engine_mode && self
+            .chats
+            .get(&key)
+            .is_some_and(|chat| chat.streaming)
+        {
+            self.toast(i18n::t("已移到队首，本轮结束后优先发送"), cx);
+        } else if interject {
+            self.backend.interject(key, payload, members, attachments);
+            self.toast(i18n::t("已插话，当前回合会立即收到"), cx);
+        } else if attachments.is_empty() {
+            self.backend.send(key, payload);
+        } else {
+            self.backend.send_with_attachments(key, payload, attachments);
+        }
+        self.scroll.scroll_to_bottom();
+        cx.notify();
+    }
+
+    /// 队列项「编辑」：取回输入框（附件与引用一并带回），从队列移除。
+    fn edit_queued(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(key) = self.active_key() else {
+            return;
+        };
+        let text = {
+            let Some(chat) = self.chats.get_mut(&key) else {
+                return;
+            };
+            if index >= chat.queued.len() {
+                return;
+            }
+            let item = chat.queued.remove(index);
+            chat.pending_attachments.extend(item.attachments);
+            chat.pending_attachment_previews.extend(item.attachment_previews);
+            item.text
+        };
+        self.input.update(cx, |input, cx| input.set_content(&text, cx));
+        let handle = self.input.read(cx).focus_handle(cx);
+        handle.focus(window, cx);
+        cx.notify();
     }
 
     /// 发出队首消息（回合 Done 后调用）；附件与引用在入队时已固化。
@@ -5548,6 +5684,7 @@ impl PilotApp {
             payload,
             attachments,
             attachment_names,
+            attachment_previews: _,
         } = item;
         if let Some(group_id) = key.strip_prefix("group:")
             && let Some(group) = self
@@ -12033,7 +12170,12 @@ impl PilotApp {
         input
     }
 
-    fn settings_page(&mut self, content_width: f32, cx: &mut Context<Self>) -> gpui::AnyElement {
+    fn settings_page(
+        &mut self,
+        content_width: f32,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
         match self.settings_tab {
             0 => self.settings_page_general(cx),
             1 => self.settings_page_models(cx),
@@ -12368,6 +12510,7 @@ impl PilotApp {
             .child(card)
             .into_any_element()
     }
+
 
     fn settings_page_computer(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let (width, height) = crate::computer_tools::screen_size();
@@ -16539,13 +16682,33 @@ impl PilotApp {
         body.into_any_element()
     }
 
-    fn get_or_load_usage_grouped(&mut self) -> crate::rpi_engine::GroupedUsage {
+    fn get_or_load_usage_grouped(&mut self, cx: &mut Context<Self>) -> crate::rpi_engine::GroupedUsage {
         if self.usage_grouped_view.is_none() {
-            self.usage_grouped_view = Some(crate::rpi_engine::usage_grouped(self.usage_range));
+            self.request_usage_grouped(cx);
         }
-        self.usage_grouped_view
-            .clone()
-            .unwrap_or_default()
+        self.usage_grouped_view.clone().unwrap_or_default()
+    }
+
+    /// 后台扫描用量：全库 JSONL 可有数百 MB，同步跑会卡住 UI 线程。
+    /// 首次进页先出 loading，扫完回填；重复调用期间只保留一个任务。
+    fn request_usage_grouped(&mut self, cx: &mut Context<Self>) {
+        if self.usage_loading {
+            return;
+        }
+        self.usage_loading = true;
+        let range = self.usage_range;
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { crate::rpi_engine::usage_grouped(range) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.usage_loading = false;
+                this.usage_grouped_view = Some(result);
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// 用量：对齐 DS 的看板排版——顶部四张数字卡，中间堆叠柱，底部会话明细。
@@ -16564,7 +16727,8 @@ impl PilotApp {
         // （同一次扫描的累计），不再用全库的 `usage_totals()`。
         let range = self.usage_range;
         let group_mode = self.usage_group;
-        let grouped = self.get_or_load_usage_grouped();
+        let grouped = self.get_or_load_usage_grouped(cx);
+        let usage_loading = self.usage_loading && self.usage_grouped_view.is_none();
         let daily = grouped.by_day.clone();
         // 扫描范围内一回合都没有时给 `None`，卡片显示「—」而不是一排 0。
         // 判定用 `turns`（柱状空态也用同一个），否则「3 回合 / 0 tokens」配上
@@ -16578,6 +16742,9 @@ impl PilotApp {
         };
 
         let mut body = ui::page();
+        if usage_loading {
+            body = body.child(ui::note(i18n::t("正在统计用量…")));
+        }
 
         // ---- 概览：四张统计卡 ----
         body = body.child(ui::section_action(
@@ -16659,6 +16826,121 @@ impl PilotApp {
                     i18n::t("输出"),
                 )),
         );
+        // ---- 主力模型（Model spotlight，参考 Orbit 的用量页）----
+        if let Some((provider, model, turns, input, output)) = grouped
+            .by_model
+            .iter()
+            .max_by_key(|(_, _, _, input, output)| input + output)
+        {
+            let model_tokens = input + output;
+            let share = if grouped.total.total_tokens > 0 {
+                model_tokens as f64 / grouped.total.total_tokens as f64 * 100.
+            } else {
+                0.
+            };
+            body = body
+                .child(ui::section(i18n::t("主力模型")))
+                .child(ui::card(vec![
+                    ui::list_row(
+                        SharedString::from(format!("{provider}/{model}")),
+                        Some(SharedString::from(if i18n::is_en() {
+                            format!("{turns} turns · {share:.0}% of tokens")
+                        } else {
+                            format!("{turns} 回合 · 占 {share:.0}% tokens")
+                        })),
+                    )
+                    .into_any_element(),
+                ]));
+        }
+        // ---- 分布（Breakdown）：按当前口径取前 5，横向占比条 ----
+        let mut breakdown: Vec<(String, i64)> = match group_mode {
+            1 => grouped
+                .by_bot
+                .iter()
+                .map(|(name, _, input, output)| (name.clone(), input + output))
+                .collect(),
+            2 => grouped
+                .by_model
+                .iter()
+                .map(|(provider, model, _, input, output)| {
+                    (format!("{provider}/{model}"), input + output)
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
+        if !breakdown.is_empty() {
+            breakdown.sort_by_key(|(_, tokens)| std::cmp::Reverse(*tokens));
+            let max = breakdown
+                .first()
+                .map(|(_, tokens)| *tokens)
+                .unwrap_or(0)
+                .max(1);
+            let total: i64 = breakdown
+                .iter()
+                .map(|(_, tokens)| *tokens)
+                .sum::<i64>()
+                .max(1);
+            let mut card = div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap(px(ui::S2))
+                .px(px(ui::S3))
+                .py(px(ui::S2))
+                .rounded(px(ui::R_CARD))
+                .border_1()
+                .border_color(ui::edge())
+                .bg(ui::card_bg());
+            for (label, tokens) in breakdown.iter().take(5) {
+                let ratio = (*tokens as f32 / max as f32).clamp(0., 1.);
+                let percent = *tokens as f64 / total as f64 * 100.;
+                card = card.child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .items_center()
+                        .gap(px(ui::S2))
+                        .child(
+                            div()
+                                .w(px(150.))
+                                .truncate()
+                                .font_family(theme::FONT_MONO)
+                                .text_size(px(ui::T_LABEL))
+                                .text_color(ui::ink_secondary())
+                                .child(SharedString::from(label.clone())),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .h(px(6.))
+                                .rounded_full()
+                                .bg(ui::describe_edge())
+                                .flex()
+                                .overflow_hidden()
+                                .child(
+                                    div()
+                                        .h_full()
+                                        .rounded_full()
+                                        .flex_grow(ratio)
+                                        .bg(ui::accent()),
+                                )
+                                .child(div().flex_grow(1. - ratio)),
+                        )
+                        .child(
+                            div()
+                                .w(px(48.))
+                                .flex()
+                                .justify_end()
+                                .font_family(theme::FONT_MONO)
+                                .text_size(px(ui::T_LABEL))
+                                .text_color(ui::ink_tertiary())
+                                .child(SharedString::from(format!("{percent:.0}%"))),
+                        ),
+                );
+            }
+            body = body.child(ui::section(i18n::t("分布"))).child(card);
+        }
+
         // ---- 分组明细表（不分组时不出表，避免和下面 7 天柱状重复） ----
         match group_mode {
             1 => body = body.child(ui::section(i18n::t("按 Bot"))).child(usage_table_bot(&grouped.by_bot)),
@@ -16820,7 +17102,7 @@ impl PilotApp {
         let storage_dir = env_value("MODE_STORAGE_DIR", i18n::t("默认"));
         let version = update::current_version();
         let diagnostics = format!(
-            "Mode Chat {version}\nplatform: Windows\nui: Rust + GPUI (gpui-kit 0.11 / gpui-pre 0.3.14)",
+            "Mode Chat {version}\nplatform: Windows\nui: Rust + GPUI (gpui-kit 1.0 / gpui-fast)",
         );
         let data_rows: Vec<(&'static str, String)> = vec![
             ("数据根", data_root.clone()),
@@ -16840,7 +17122,7 @@ impl PilotApp {
             .child(settings_group(vec![
                 kv_row(update::current_version(), i18n::t("当前版本")).into_any_element(),
                 kv_row(
-                    "Rust + GPUI（gpui-kit 0.11 / gpui-pre 0.3.14）".to_string(),
+                    "Rust + GPUI（gpui-kit 1.0 / gpui-fast）".to_string(),
                     i18n::t("界面"),
                 )
                 .into_any_element(),
@@ -17517,6 +17799,11 @@ Deleting also updates the memory index; use Undo to restore it (history is kept)
                         DetailMenuAction::ShareConversation(key.clone()),
                     ));
                     entries.push((
+                        i18n::t("分叉为新会话…").to_string(),
+                        false,
+                        DetailMenuAction::ForkSession(key.clone()),
+                    ));
+                    entries.push((
                         i18n::t("导出 Markdown…").to_string(),
                         false,
                         DetailMenuAction::ExportConversation(key.clone()),
@@ -17627,6 +17914,11 @@ Deleting also updates the memory index; use Undo to restore it (history is kept)
                         DetailMenuAction::ShareConversation(key.clone()),
                     ));
                     entries.push((
+                        i18n::t("分叉为新会话…").to_string(),
+                        false,
+                        DetailMenuAction::ForkSession(key.clone()),
+                    ));
+                    entries.push((
                         i18n::t("导出 Markdown…").to_string(),
                         false,
                         DetailMenuAction::ExportConversation(key.clone()),
@@ -17678,6 +17970,7 @@ Deleting also updates the memory index; use Undo to restore it (history is kept)
             DetailMenuAction::UnassignSection(_) => icons::Icon::X,
             DetailMenuAction::ToggleMute(..) => icons::Icon::BellOff,
             DetailMenuAction::ShareConversation(_) => icons::Icon::MessageSquare,
+            DetailMenuAction::ForkSession(_) => icons::Icon::ArrowUp,
             DetailMenuAction::ExportConversation(_) => icons::Icon::Download,
             DetailMenuAction::ImportMarkdown(_) => icons::Icon::Folder,
             DetailMenuAction::SideChat(_) => icons::Icon::MessageSquare,
@@ -17796,6 +18089,40 @@ Deleting also updates the memory index; use Undo to restore it (history is kept)
                     self.right_panel_open,
                 );
                 self.toast(if muted { i18n::t("已取消免打扰") } else { i18n::t("已开启免打扰") }, cx);
+            }
+            DetailMenuAction::ForkSession(key) => {
+                let Some(path) = self.chats.get(&key).and_then(|chat| chat.session_id.clone())
+                else {
+                    self.toast(i18n::t("当前会话还没有落盘，无法分叉"), cx);
+                    return;
+                };
+                self.toast(i18n::t("正在创建分支会话…"), cx);
+                let weak = cx.weak_entity();
+                cx.spawn(async move |_this, cx| {
+                    let result = cx
+                        .background_executor()
+                        .spawn(async move {
+                            crate::tokio_block_on(crate::rpi_engine::fork_session_to_new(&path))
+                        })
+                        .await;
+                    let _ = weak.update(cx, |this, cx| match result {
+                        Ok(new_path) => {
+                            let name = new_path
+                                .rsplit(['\\', '/'])
+                                .next()
+                                .unwrap_or(&new_path)
+                                .to_string();
+                            let text = if i18n::is_en() {
+                                format!("Branch session created: {name}")
+                            } else {
+                                format!("已创建分支会话：{name}")
+                            };
+                            this.toast(&text, cx);
+                        }
+                        Err(message) => this.toast(&message, cx),
+                    });
+                })
+                .detach();
             }
             DetailMenuAction::ShareConversation(key) => {
                 let title = key
@@ -18838,22 +19165,24 @@ Deleting also updates the memory index; use Undo to restore it (history is kept)
                             .text_color(if active { theme::ink() } else { theme::ink_secondary() })
                             .child(SharedString::from(label.clone())),
                     )
-                    .children((!hint.is_empty()).then(|| {
-                        div()
-                            .font_family(theme::FONT_FAMILY)
-                            .text_size(px(11.))
-                            .text_color(theme::ink_tertiary())
-                            .child(SharedString::from(hint.clone()))
-                    })),
+                    .children((!hint.is_empty()).then(|| kbd_hint_owned(hint.clone()))),
             );
         }
         body = body.child(
             div()
                 .pt(px(4.))
+                .flex()
+                .items_center()
+                .gap(px(6.))
                 .font_family(theme::FONT_FAMILY)
                 .text_size(px(11.))
                 .text_color(theme::ink_tertiary())
-                .child(i18n::t("↑/↓ 选择 · Enter 执行 · Esc 关闭")),
+                .child(kbd_hint("↑/↓"))
+                .child(i18n::t("选择"))
+                .child(kbd_hint("Enter"))
+                .child(i18n::t("执行"))
+                .child(kbd_hint("Esc"))
+                .child(i18n::t("关闭")),
         );
 
         let card = dialog_card(460.)
@@ -19188,8 +19517,11 @@ Deleting also updates the memory index; use Undo to restore it (history is kept)
     }
 
     /// 弹一条轻提示：入队，由 render 用 gpui-kit Notification 推送。
+    /// 同时写进 `announced_status`，让 LiveRegion 把它播报给读屏用户。
     fn toast(&mut self, text: impl Into<String>, cx: &mut Context<Self>) {
-        self.pending_notifications.push(text.into());
+        let text = text.into();
+        self.announced_status = SharedString::from(text.clone());
+        self.pending_notifications.push(text);
         cx.notify();
     }
 
@@ -20287,6 +20619,16 @@ fn wechat_list_row(entry: &WecomEntry, weak: &gpui::WeakEntity<PilotApp>) -> gpu
                         .text_color(time_color)
                         .child(SharedString::from(time_label)),
                 )
+                .when(entry.needs_review, |el| {
+                    el.child(
+                        div()
+                            .font_family(wechat_theme::FONT_FAMILY)
+                            .text_size(px(ui_kit::T_LABEL))
+                            .line_height(px(12.))
+                            .text_color(wechat_theme::send_enabled())
+                            .child(SharedString::from(i18n::t("待复查"))),
+                    )
+                })
                 .when(entry.muted, |el| {
                     el.child(icons::icon(icons::Icon::BellOff, 12., time_color))
                 }),
@@ -20431,6 +20773,9 @@ fn wechat_row_el(
             .flex()
             .flex_col()
             .items_end()
+            .rounded(px(theme::RADIUS_CHIP))
+            // 整行 hover 反馈（微信电脑版行为）：淡底，不压过气泡。
+            .hover(|style| style.bg(wechat_theme::row_hover()))
             .when(*find_hit, |el| {
                 el.rounded(px(theme::RADIUS_CHIP)).bg(theme::accent_soft())
             })
@@ -20534,6 +20879,8 @@ fn wechat_row_el(
                 .w_full()
                 .flex()
                 .items_start()
+                .rounded(px(theme::RADIUS_CHIP))
+                .hover(|style| style.bg(wechat_theme::row_hover()))
                 .when(*find_hit, |el| {
                     el.rounded(px(theme::RADIUS_CHIP)).bg(theme::accent_soft())
                 })
@@ -20948,6 +21295,7 @@ fn switch(id: impl Into<gpui::ElementId>, on: bool) -> gpui::Stateful<gpui::Div>
 /// 三个 overlay（新建、设置、删除确认）共用，避免各写一套又慢慢漂移。
 /// 对话框右上角关闭钮：统一走根部的 Esc 关闭链（最上层浮层优先）。
 /// 弹窗头部的「Esc 关闭」（可点击；与所有对话框一致的关闭入口）。
+/// 键帽用 kit 的 `Kbd`，与命令面板里的快捷键视觉统一。
 fn dialog_close_hint(id: &'static str) -> impl IntoElement {
     let wechat = wechat_theme::active();
     div()
@@ -20957,6 +21305,7 @@ fn dialog_close_hint(id: &'static str) -> impl IntoElement {
         .rounded(px(theme::RADIUS_CHIP))
         .flex()
         .items_center()
+        .gap(px(6.))
         .pointer()
         .hover(|style| {
             style.bg(if wechat {
@@ -20980,7 +21329,41 @@ fn dialog_close_hint(id: &'static str) -> impl IntoElement {
         .on_click(|_, window, cx| {
             window.dispatch_action(Box::new(CloseOverlay), cx);
         })
-        .child(i18n::t("Esc 关闭"))
+        .child(kbd_hint("Esc"))
+        .child(i18n::t("关闭"))
+}
+
+/// 快捷键键帽：`Kbd::label` 按原文显示（0.12 起支持非单键的提示文案），
+/// 颜色/底色跟随当前皮肤，而不是 kit 主题（我们覆盖过 kit 主题色）。
+fn kbd_hint(label: &'static str) -> impl IntoElement {
+    kbd_hint_owned(label.to_string())
+}
+
+fn kbd_hint_owned(label: impl Into<SharedString>) -> impl IntoElement {
+    let wechat = wechat_theme::active();
+    gpui::component::kbd::Kbd::label(label)
+        .h(px(18.))
+        .px(px(5.))
+        .rounded(px(theme::RADIUS_CHIP))
+        .flex()
+        .items_center()
+        .font_family(if wechat {
+            wechat_theme::FONT_FAMILY
+        } else {
+            theme::FONT_FAMILY
+        })
+        .text_size(px(ui_kit::T_LABEL))
+        .line_height(px(14.))
+        .text_color(if wechat {
+            wechat_theme::chat_subtitle()
+        } else {
+            theme::ink_secondary()
+        })
+        .bg(if wechat {
+            wechat_theme::chip_bg()
+        } else {
+            theme::raised()
+        })
 }
 
 fn dialog_card(width: f32) -> gpui::Div {
@@ -21033,6 +21416,7 @@ impl Default for ChatState {
             quote: None,
             transcript_limit: TRANSCRIPT_WINDOW,
             unread: 0,
+            needs_review: false,
             todos: Vec::new(),
             usage: None,
             last_sent: None,
@@ -24053,7 +24437,10 @@ impl PilotApp {
                         // 图钉的 glyph 占满画布，按关闭图标的视觉尺寸校准。
                         menu_icons::TITLEBAR_SIZE * 0.79,
                         if topmost { wechat_theme::nav_text_active() } else { wechat_theme::icon() },
-                    )),
+                    ))
+                    .tooltip(|window, cx| {
+                        Tooltip::new(SharedString::from(i18n::t("置顶"))).build(window, cx)
+                    }),
             )
             .child(
                 div()
@@ -24066,6 +24453,7 @@ impl PilotApp {
                         icons::Icon::Minus,
                         menu_icons::TITLEBAR_SIZE * 0.93,
                         false,
+                        i18n::t("最小化"),
                         |_window| window_style::minimize(),
                     ))
                     .child(self.wechat_window_button(
@@ -24073,6 +24461,7 @@ impl PilotApp {
                         maximize_icon,
                         menu_icons::TITLEBAR_SIZE * 0.79,
                         false,
+                        i18n::t("最大化"),
                         |window| {
                             if let Some(geometry) = current_geometry(window) {
                                 window_state::remember(geometry);
@@ -24085,6 +24474,7 @@ impl PilotApp {
                         icons::Icon::X,
                         menu_icons::TITLEBAR_SIZE * 1.14,
                         true,
+                        i18n::t("关闭窗口"),
                         |window| {
                             close_or_hide(window);
                         },
@@ -24098,6 +24488,7 @@ impl PilotApp {
         glyph: icons::Icon,
         size: f32,
         danger: bool,
+        tooltip: &'static str,
         action: impl Fn(&mut Window) + 'static,
     ) -> impl IntoElement {
         let base = div()
@@ -24117,6 +24508,9 @@ impl PilotApp {
         // 之前关闭用普通字重，和另外三颗的线条粗细对不上。
         base.on_click(move |_: &gpui::ClickEvent, window, _| action(window))
             .child(icons::icon_light(glyph, size, wechat_theme::icon()))
+            .tooltip(move |window, cx| {
+                Tooltip::new(SharedString::from(tooltip)).build(window, cx)
+            })
     }
 
     /// 企业微信的彩色首字方块头像（10px 圆角）。
@@ -24312,6 +24706,9 @@ impl PilotApp {
                         },
                         true,
                     ))
+                    .tooltip(move |window, cx| {
+                        Tooltip::new(SharedString::from(label)).build(window, cx)
+                    })
                     .children((filter == WecomNav::All && total_unread > 0).then(|| {
                         div()
                             .absolute()
@@ -24364,7 +24761,11 @@ impl PilotApp {
                             wechat_theme::nav_icon()
                         },
                         true,
-                    )),
+                    ))
+                    .tooltip(move |window, cx| {
+                        let name = SETTINGS_PAGES.get(tab).copied().unwrap_or("设置");
+                        Tooltip::new(SharedString::from(i18n::t(name))).build(window, cx)
+                    }),
             );
         }
         rail.child(div().flex_1()).child(
@@ -24402,7 +24803,10 @@ impl PilotApp {
                         wechat_theme::nav_icon()
                     },
                     true,
-                )),
+                ))
+                .tooltip(|window, cx| {
+                    Tooltip::new(SharedString::from(i18n::t("设置"))).build(window, cx)
+                }),
         )
     }
 
@@ -24442,6 +24846,7 @@ impl PilotApp {
                         at: u64,
                         pinned: bool,
                         unread: usize,
+                        needs_review: bool,
                         active: bool,
                         member_ids: Vec<String>| {
             if !query.is_empty() && !name.to_lowercase().contains(&query) {
@@ -24476,6 +24881,7 @@ impl PilotApp {
                 at,
                 pinned,
                 unread,
+                needs_review,
                 active,
                 muted: self.muted.contains(&key),
                 member_ids,
@@ -24505,6 +24911,7 @@ impl PilotApp {
                     at,
                     bot.pinned,
                     chat.map(|chat| chat.unread).unwrap_or(0),
+                    chat.map(|chat| chat.needs_review).unwrap_or(false),
                     self.selection == Some(Selection::Bot(index)),
                     Vec::new(),
                 );
@@ -24525,6 +24932,7 @@ impl PilotApp {
                     at,
                     group.pinned,
                     chat.map(|chat| chat.unread).unwrap_or(0),
+                    chat.map(|chat| chat.needs_review).unwrap_or(false),
                     self.selection == Some(Selection::Group(index)),
                     group
                         .member_ids
@@ -24978,7 +25386,7 @@ impl PilotApp {
     /// 当前会话上下文全丢），而是在窗口右侧压一层抽屉，左栏与会话仍在原位。
     fn wechat_settings_view(
         &mut self,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let tab = self.settings_tab;
@@ -24991,7 +25399,7 @@ impl PilotApp {
             - wechat_theme::LIST_WIDTH
             - 28.)
         .max(280.);
-        let page = self.settings_page(content_width, cx);
+        let page = self.settings_page(content_width, window, cx);
         div()
             .relative()
             .flex_1()
@@ -26140,6 +26548,7 @@ impl PilotApp {
                             .children(is_bot_chat.then(|| {
                                 div()
                                     .id("wechat-new-session")
+                                    .group("wechat-hdr-plus")
                                     .size(px(28.))
                                     .rounded(px(theme::RADIUS_TAG))
                                     .flex()
@@ -26150,15 +26559,20 @@ impl PilotApp {
                                     .on_click(cx.listener(|this, _event, _window, cx| {
                                         this.new_session_for_selected(cx);
                                     }))
-                                    .child(icons::icon(
-                                        icons::Icon::Plus,
-                                        18.,
-                                        wechat_theme::icon(),
-                                    ))
+                                    .child(
+                                        icons::icon(icons::Icon::Plus, 18., wechat_theme::icon())
+                                            // 悬停时图标转品牌绿（HuLa 的头部动作提示）。
+                                            .group_hover("wechat-hdr-plus", |style| {
+                                                style.text_color(gpui::Hsla::from(
+                                                    wechat_theme::send_enabled(),
+                                                ))
+                                            }),
+                                    )
                             }))
                             .child(
                                 div()
                                     .id("wechat-more")
+                                    .group("wechat-hdr-more")
                                     .size(px(28.))
                                     .rounded(px(theme::RADIUS_TAG))
                                     .flex()
@@ -26173,11 +26587,18 @@ impl PilotApp {
                                         }
                                         cx.notify();
                                     }))
-                                    .child(icons::icon(
-                                        icons::Icon::Ellipsis,
-                                        22.,
-                                        wechat_theme::icon(),
-                                    )),
+                                    .child(
+                                        icons::icon(
+                                            icons::Icon::Ellipsis,
+                                            22.,
+                                            wechat_theme::icon(),
+                                        )
+                                        .group_hover("wechat-hdr-more", |style| {
+                                            style.text_color(gpui::Hsla::from(
+                                                wechat_theme::send_enabled(),
+                                            ))
+                                        }),
+                                    ),
                             ),
                     ),
             )
@@ -27204,6 +27625,44 @@ impl PilotApp {
                     }))
                     .child(
                         div()
+                            .id(SharedString::from(format!("queue-send-{index}")))
+                            .size(px(18.))
+                            .rounded(px(theme::RADIUS_TAG))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .pointer()
+                            .hover(|style| style.bg(wechat_theme::nav_item_hover_bg()))
+                            .on_click(cx.listener(move |this, _event, _window, cx| {
+                                this.send_queued_now(index, cx);
+                            }))
+                            .child(icons::icon(
+                                icons::Icon::ArrowUp,
+                                11.,
+                                wechat_theme::time_label(),
+                            )),
+                    )
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("queue-edit-{index}")))
+                            .size(px(18.))
+                            .rounded(px(theme::RADIUS_TAG))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .pointer()
+                            .hover(|style| style.bg(wechat_theme::nav_item_hover_bg()))
+                            .on_click(cx.listener(move |this, _event, window, cx| {
+                                this.edit_queued(index, window, cx);
+                            }))
+                            .child(icons::icon(
+                                icons::Icon::Pencil,
+                                11.,
+                                wechat_theme::time_label(),
+                            )),
+                    )
+                    .child(
+                        div()
                             .id(SharedString::from(format!("queue-remove-{index}")))
                             .size(px(18.))
                             .rounded(px(theme::RADIUS_TAG))
@@ -27524,6 +27983,9 @@ impl PilotApp {
                                 18.,
                                 color,
                                 ))
+                            .tooltip(|window, cx| {
+                                Tooltip::new(SharedString::from(i18n::t("审批档位"))).build(window, cx)
+                            })
                     }))
                     .children(can_interject.then(|| {
                         div()
@@ -27578,7 +28040,10 @@ impl PilotApp {
                                 this.stage_attachments(cx);
                             }))
                             // 与麦克风同视觉尺寸：Folder 的 glyph 占得更满，18 会贴边。
-                            .child(icons::icon_light(icons::Icon::Folder, 14., wechat_theme::icon())),
+                            .child(icons::icon_light(icons::Icon::Folder, 14., wechat_theme::icon()))
+                            .tooltip(|window, cx| {
+                                Tooltip::new(SharedString::from(i18n::t("附件"))).build(window, cx)
+                            }),
                     )
                     .child(
                         div()
@@ -27593,7 +28058,10 @@ impl PilotApp {
                             .on_click(cx.listener(|this, _event, _window, cx| {
                                 this.start_screenshot_capture(cx);
                             }))
-                            .child(icons::icon_light(icons::Icon::Scissors, 14., wechat_theme::icon())),
+                            .child(icons::icon_light(icons::Icon::Scissors, 14., wechat_theme::icon()))
+                            .tooltip(|window, cx| {
+                                Tooltip::new(SharedString::from(i18n::t("截屏"))).build(window, cx)
+                            }),
                     )
                     .child(
                         div()
@@ -27612,7 +28080,10 @@ impl PilotApp {
                                 icons::Icon::Mic,
                                 18.,
                                 if self.voice_active { ui_accent() } else { wechat_theme::icon() },
-                                )),
+                                ))
+                            .tooltip(|window, cx| {
+                                Tooltip::new(SharedString::from(i18n::t("语音输入"))).build(window, cx)
+                            }),
                     )
                     .child(div().flex_1())
                     .child({
@@ -27771,6 +28242,17 @@ impl Render for PilotApp {
             .on_action(cx.listener(Self::on_focus_next))
             .on_action(cx.listener(Self::on_focus_prev))
             .child(self.wechat_shell(window, cx))
+            // 读屏播报区：零尺寸、不可见，只在提示文本变化时被无障碍树读出。
+            // 视觉提示 2.5 秒就消失，读屏用户靠这块状态区听到同样的信息。
+            .child(
+                gpui::component::live_region::LiveRegion::new(
+                    "pilot-announcer",
+                    self.announced_status.clone(),
+                )
+                .absolute()
+                .size_0()
+                .overflow_hidden(),
+            )
             // 设置二级页面的居中弹窗：整窗遮罩，压在会话与侧栏之上。
             .children(self.settings_modal(window, cx))
             .children(self.task_view_overlay(cx))
@@ -27798,9 +28280,9 @@ impl Render for PilotApp {
                 );
             }
         }
-        root
-            .children(self.me_card_overlay(cx))
+        root.children(self.me_card_overlay(cx))
             .children(self.detail_menu_overlay(window, cx))
+            .into_any_element()
     }
 }
 
@@ -27999,7 +28481,8 @@ fn configure_kit_theme(cx: &mut App) {
         theme.danger = gpui::Hsla::from(wechat_theme::nav_badge_bg());
         theme.danger_foreground = gpui::Hsla::from(wechat_theme::nav_text_active());
         theme.ring = gpui::Hsla::from(wechat_theme::send_enabled());
-        theme.caret = gpui::Hsla::from(wechat_theme::chat_title());
+        // 输入光标用品牌绿（微信电脑版与 HuLa 都是绿色光标；先前用正文色发灰）。
+        theme.caret = gpui::Hsla::from(wechat_theme::send_enabled());
         // 滚动条：半透明浅色滑块，悬浮时略亮；轨道保持透明。
         theme.scrollbar = gpui::Hsla::from(gpui::rgba(0x00000000));
         theme.scrollbar_thumb = gpui::Hsla::from(if wechat_theme::light() {
@@ -28177,11 +28660,18 @@ fn main() {
             Some(geometry) => window_state::restore_origin(geometry),
             None => (120.0, 90.0),
         };
-        // 启动一律使用最小尺寸：宽度 910、高度 650；只恢复上次的位置。
-        // （用户要求：默认窗口宽度保持最小，启动时按最小尺寸。）
+        // 启动宽度：最小宽度；上次右栏是展开的，则加上面板宽度，
+        // 否则内容按 base+PANEL_WIDTH 布局会溢出窗口（右栏和底部状态条被裁掉，
+        // 点击命中框与可见位置错位，表现为「点不动」）。
+        let start_panel_open = load_ui_prefs().3;
+        let start_width = if start_panel_open {
+            WINDOW_MIN_W + PANEL_WIDTH
+        } else {
+            WINDOW_MIN_W
+        };
         let bounds = Bounds::new(
             Point::new(px(requested_origin.0), px(requested_origin.1)),
-            size(px(WINDOW_MIN_W), px(WINDOW_MIN_H)),
+            size(px(start_width), px(WINDOW_MIN_H)),
         );
         let window_bounds = WindowBounds::Windowed(bounds);
         window_state::set_restore_request(requested_origin);
@@ -28199,15 +28689,23 @@ fn main() {
 
         // gpui-kit 的 Root 包一层：Dialog/Sheet/Notification/Popover 等组件
         // 依赖 Root 的 overlay 层；自绘浮层不受影响。
-        gpui::open_window(options, cx, |_window, cx| {
+        // 1.0 起 open_window 返回 Task<Result<..>>（窗口异步打开），
+        // 不能在启动闭包里同步 expect。激活必须等窗口真正创建完成——
+        // 在创建前 `activate` 会让窗口拿不到前台焦点（表现为启动后要点两次才响应）。
+        let opening = gpui::open_window(options, cx, |_window, cx| {
             cx.new(|cx| {
                 let mut app = PilotApp::new(cx);
                 app.schedule_auto_update(cx);
                 app
             })
+        });
+        cx.spawn(async move |cx| {
+            match opening.await {
+                Ok(_) => cx.update(|cx| cx.activate(true)),
+                Err(error) => eprintln!("[boot] open_window failed: {error}"),
+            }
         })
-        .expect("failed to open GPUI shell window");
-        cx.activate(true);
+        .detach();
     });
 
     std::thread::sleep(Duration::from_millis(50));

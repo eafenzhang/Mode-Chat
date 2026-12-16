@@ -325,24 +325,6 @@ pub fn computer_app_grants(identity: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// 写授权列表（设置 UI 化之前的入口；prefs `computer_app_grants`）。
-#[allow(dead_code)]
-pub fn set_computer_app_grants(bot_id: &str, grants: &[String]) -> Result<(), String> {
-    let mut value = prefs();
-    let mut all = value
-        .get("computer_app_grants")
-        .cloned()
-        .filter(Value::is_object)
-        .unwrap_or_else(|| serde_json::json!({}));
-    let list: Vec<String> = grants
-        .iter()
-        .map(|item| item.trim().to_ascii_lowercase())
-        .filter(|item| !item.is_empty())
-        .collect();
-    all[bot_id] = serde_json::json!(list);
-    value["computer_app_grants"] = all;
-    write_prefs(&value)
-}
 
 /// 应用授权判定：配置了白名单而目标应用不在其中 → 拒绝（空名单 = 不限制）。
 pub fn ensure_app_granted(identity: &str, process: &str) -> Result<(), String> {

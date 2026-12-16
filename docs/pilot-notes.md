@@ -59,9 +59,9 @@ src/theme.rs       Bot 深色 token（与 tokens.css 对齐）
 
 - 独立嵌套 workspace：`Cargo.toml` 末尾的 `[workspace]` 让试点自带 lock/target，
   **不并入主 workspace**，避免 CI 的 `clippy --workspace` 和非 Windows 平台被连带编译。
-- UI 框架统一用 `gpui-kit =0.10`（内部固定 `gpui-pre =0.3.12` + `gpui-pre-platform`）；
-  依赖名仍叫 `gpui`，现有 `use gpui::...` 通过 kit facade 解析。Markdown 由
-  `gpui-kit` 的 `TextView` 负责（GFM/表格/代码块/选择复制）。
+- UI 框架统一用 `gpui-kit =1.0`（引擎后端启用 feature `gpui-fast`，当前 `0.1.23`）；
+  依赖名仍叫 `gpui`，`use gpui::...` 走 kit facade。关默认特性时须带 `["gpui-fast"]`，
+  否则只剩 gpui-base（无 Window/App）。Markdown 由 kit 的 `TextView` 负责。
 
 ## 已验证
 

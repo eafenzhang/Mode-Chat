@@ -146,6 +146,19 @@ pub fn resolve_model(spec: &ModelSpec) -> Result<EngineModel, String> {
     model.context_window = context_window.max(1) as u64;
     model.max_tokens = max_tokens.max(1) as u64;
     model.reasoning = spec.reasoning_level.is_some();
+    // rpi 1.2 起推理档位以模型声明为准：显式声明标准档位，
+    // 否则 xhigh/max 会被旧版 map 兼容路径静默降到 High。
+    if model.reasoning {
+        model.supported_thinking_levels = Some(vec![
+            ThinkingLevel::Off,
+            ThinkingLevel::Minimal,
+            ThinkingLevel::Low,
+            ThinkingLevel::Medium,
+            ThinkingLevel::High,
+            ThinkingLevel::Xhigh,
+            ThinkingLevel::Max,
+        ]);
+    }
 
     let http = reqwest012::Client::builder()
         .build()
@@ -330,14 +343,6 @@ pub fn sessions_root() -> PathBuf {
         .join("mode-chat-sessions")
 }
 
-/// 会话系统提示：工作目录 AGENTS.md（身份/团队约定）+ 团队记忆。
-///
-/// 不带 Bot 身份的老入口（自动化/隐藏任务仍是它）；带 Bot 的调用方用
-/// [`system_prompt_for_bot`]，会额外注入该 Bot 自己的记忆。
-#[allow(dead_code)]
-pub fn system_prompt_for(workspace: &Path) -> String {
-    system_prompt_for_bot(workspace, None, crate::model_limits::FALLBACK_CONTEXT_WINDOW)
-}
 
 /// 带 Bot 身份的系统提示（v0.5.0 W1）：在团队记忆之后再注入**自己的**记忆。
 ///
@@ -935,7 +940,7 @@ impl AgentEmitter for UiEmitter {
             AgentEvent::MessageUpdate {
                 assistant_message_event,
                 ..
-            } => match assistant_message_event {
+            } => match *assistant_message_event {
                 AssistantMessageEvent::TextDelta { delta, .. } => {
                     if !delta.is_empty() {
                         crate::backend::v4_selftest_delta(&delta);
@@ -1227,6 +1232,15 @@ impl RpiSession {
             member: options.member.clone(),
         }));
         harness_options.before_tool_call = Some(gate.hook());
+        // 压缩阈值按模型窗口自适应：上游默认 16k/20k 是按 200k 窗口定的，
+        // 1M 窗口的模型不该在 2 万 token 就压缩；32k 小窗口也不该留 16k 余量。
+        // 比例沿用默认值的口径（reserve ≈ 窗口/12，keep ≈ 窗口/10）。
+        let context_window = harness_options.model.context_window.max(1) as i64;
+        harness_options.compaction = rpi_harness::types::CompactionSettings {
+            enabled: true,
+            reserve_tokens: (context_window / 12).clamp(4_096, 131_072),
+            keep_recent_tokens: (context_window / 10).clamp(4_096, 200_000),
+        };
         // 工具串行更贴近 Mode 的回合语义；并行会让审批卡顺序不可预测。
         harness_options.tool_execution = rpi_harness::types::HarnessToolExecution::Sequential;
 
@@ -1451,6 +1465,50 @@ pub fn import_markdown_session(
     )
     .map_err(|error| format!("写入会话进度失败：{error}"))?;
     Ok(path.to_string_lossy().into_owned())
+}
+
+/// 把会话复制成一个新分支（rpi 1.2 的 `fork_typed`）。
+///
+/// 新 JSONL 带 `parent_session_id`，内容截到主 lane 的 leaf（`entry_id = None`）。
+/// 原会话不动，新分支独立演进——「从当前对话分叉」的引擎侧实现。
+pub async fn fork_session_to_new(source_path: &str) -> Result<String, String> {
+    use rpi_harness::session::types::ForkOptions;
+
+    let source_fs: Arc<dyn rpi_tools::FileSystem> = Arc::new(OsExecutionEnv::with_cwd(
+        std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
+    ));
+    let clock = Arc::new(SystemClock);
+    let ids = Arc::new(DefaultIdGenerator::new());
+    let source = JsonlSessionStorage::load(source_fs, source_path, clock.clone(), ids.clone())
+        .await
+        .map_err(|error| format!("读取源会话失败：{error}"))?;
+    let meta = source.jsonl_metadata();
+    // fork 的写入环境落在源会话的 workspace（cwd）上。
+    let fs: Arc<dyn rpi_tools::FileSystem> =
+        Arc::new(OsExecutionEnv::with_cwd(PathBuf::from(&meta.cwd)));
+    let repo = JsonlSessionRepo::with_env_cwd(JsonlSessionRepoOptions {
+        fs,
+        sessions_root: sessions_root().to_string_lossy().into_owned(),
+        clock,
+        ids,
+    });
+    let storage = repo
+        .fork_typed(
+            &meta,
+            &JsonlSessionCreateOptions {
+                id: None,
+                parent_session_id: Some(meta.id.clone()),
+                cwd: meta.cwd.clone(),
+                metadata: None,
+            },
+            &ForkOptions::Branch {
+                entry_id: None,
+                position: None,
+            },
+        )
+        .await
+        .map_err(|error| format!("分叉会话失败：{error}"))?;
+    Ok(storage.jsonl_metadata().path)
 }
 
 /// 从 JSONL 会话文件还原用户/助手文本（重启后的历史回放）。
@@ -1765,26 +1823,6 @@ fn collect_search(
     }
 }
 
-/// 最近 `days` 天（含今天）的用量分日聚合：`(day, input, output, cacheRead)`。
-///
-/// 用量页现在走 [`usage_grouped`]（一次扫描出按天/按 Bot/按模型三张表），
-/// 这个入口保留给旧调用方/测试，标 `dead_code` 不算债。
-#[allow(dead_code)]
-pub fn usage_daily(days: usize) -> Vec<(String, i64, i64, i64)> {
-    let mut buckets: std::collections::HashMap<String, (i64, i64, i64)> =
-        std::collections::HashMap::new();
-    collect_daily(&sessions_root(), &mut buckets);
-    let now = crate::time::now_ms();
-    (0..days)
-        .rev()
-        .map(|back| {
-            let ms = now.saturating_sub(back as u64 * 86_400_000);
-            let day = crate::time::format_day(ms);
-            let (input, output, cache) = buckets.get(&day).copied().unwrap_or((0, 0, 0));
-            (day, input, output, cache)
-        })
-        .collect()
-}
 
 /// 一次扫描产出的分组用量（W9 / 契约 §2.8）。
 ///

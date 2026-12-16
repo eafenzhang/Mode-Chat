@@ -7,12 +7,12 @@
 //! 双主题（Bot 深色 / 企业微信）在这里统一分支，调用方不判断皮肤。
 
 // 规范完整、接入分批：尚未被页面使用的条目先压掉 dead_code 噪音。
-#![allow(dead_code)]
+#![warn(dead_code)]
 
 use gpui::prelude::*;
 use gpui::component::scroll::ScrollableElement as _;
 use gpui::{
-    div, px, AnyElement, Div, Hsla, IntoElement, ParentElement, Rgba, SharedString, Stateful,
+    div, px, AnyElement, Div, IntoElement, ParentElement, Rgba, SharedString, Stateful,
 };
 
 use gpui::{Context, Entity, Window};
@@ -27,6 +27,9 @@ pub const S1: f32 = 4.;
 pub const S2: f32 = 8.;
 pub const S3: f32 = 12.;
 pub const S4: f32 = 16.;
+/// 只有间距单测引用（`spacing_is_multiples_of_four` 校验六档完整）；
+/// 业务代码没用到，保留档位以免基准表缺档。
+#[cfg_attr(not(test), allow(dead_code))]
 pub const S5: f32 = 24.;
 pub const S6: f32 = 32.;
 
@@ -143,16 +146,6 @@ pub fn label(text: impl Into<SharedString>) -> Div {
         .text_size(px(T_LABEL))
         .line_height(px(T_LABEL_LH))
         .text_color(ink_secondary())
-        .child(text.into())
-}
-
-/// 正文：12/18，主色。
-pub fn body(text: impl Into<SharedString>) -> Div {
-    div()
-        .font_family(font())
-        .text_size(px(T_BODY))
-        .line_height(px(T_BODY_LH))
-        .text_color(ink())
         .child(text.into())
 }
 
@@ -727,30 +720,15 @@ pub fn value_row(label_text: impl Into<SharedString>, value: impl Into<SharedStr
         )
 }
 
-/// 开关：36×20。
-pub fn switch(id: impl Into<gpui::ElementId>, on: bool) -> Stateful<Div> {
-    div()
-        .id(id)
-        .w(px(36.))
-        .h(px(20.))
-        .rounded_full()
-        .bg(if on {
-            accent()
-        } else if wechat() {
-            wechat_theme::panel_divider()
-        } else {
-            theme::hover()
-        })
-        .flex()
-        .items_center()
-        .cursor_pointer()
-        .child(
-            div()
-                .size(px(16.))
-                .rounded_full()
-                .bg(gpui::white())
-                .ml(px(if on { 18. } else { 2. })),
-        )
+/// 开关：直接复用官方 `Switch`（36×20 与旧自绘同尺寸，主题色已换成微信色）。
+///
+/// 官方组件自带弹簧动画、键盘切换、焦点环与无障碍语义；旧自绘只有点击。
+/// 回调签名随之变成 `Fn(&bool, &mut Window, &mut App)`：`&bool` 是请求的新值。
+pub fn switch(
+    id: impl Into<gpui::ElementId>,
+    on: bool,
+) -> gpui::component::switch::Switch {
+    gpui::component::switch::Switch::new(id).checked(on)
 }
 
 /// 分段控件（外观 / 布局这类二选一）。
@@ -795,11 +773,6 @@ pub fn segment(id: impl Into<gpui::ElementId>, text: impl Into<SharedString>, ac
                 })
                 .child(text.into()),
         )
-}
-
-/// 把 `Rgba` 转成 `Hsla`（给需要直接设文字色的地方用）。
-pub fn hsla(color: Rgba) -> Hsla {
-    Hsla::from(color)
 }
 
 // ---- 侧栏详情面板（规范 §7.2 / §8）------------------------------------------

@@ -189,10 +189,54 @@ fn civil_from_days(days: i64) -> (i64, u32, u32) {
     (if m <= 2 { y + 1 } else { y }, m, d)
 }
 
+/// 本进程第一个可见顶层窗口的句柄（0 = 未找到）。
+///
+/// 按进程 ID 枚举，不按类名/标题查找：gpui 的窗口类名是引擎实现细节
+///（gpui-pre 叫 `Zed::Window`，gpui-fast 叫 `GpuiFast::Window`），
+/// 升级后按旧类名 FindWindow 会静默失败——窗口按钮、文件对话框 owner、
+/// 单实例置前全部失效。
+#[cfg(windows)]
+pub fn window_handle() -> Option<*mut std::ffi::c_void> {
+    use std::ffi::c_void;
+    use std::sync::atomic::{AtomicIsize, Ordering};
+    type Hwnd = *mut c_void;
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn EnumWindows(
+            callback: unsafe extern "system" fn(Hwnd, isize) -> i32,
+            lparam: isize,
+        ) -> i32;
+        fn GetWindowThreadProcessId(hwnd: Hwnd, pid: *mut u32) -> u32;
+        fn IsWindowVisible(hwnd: Hwnd) -> i32;
+    }
+
+    static FOUND: AtomicIsize = AtomicIsize::new(0);
+
+    unsafe extern "system" fn pick(hwnd: Hwnd, _: isize) -> i32 {
+        let mut pid = 0u32;
+        // SAFETY: hwnd 由 EnumWindows 提供；pid 指向栈上变量。
+        unsafe {
+            GetWindowThreadProcessId(hwnd, &mut pid);
+            if pid == std::process::id() && IsWindowVisible(hwnd) != 0 {
+                FOUND.store(hwnd as isize, Ordering::Relaxed);
+                return 0;
+            }
+        }
+        1
+    }
+
+    FOUND.store(0, Ordering::Relaxed);
+    // SAFETY: 回调只读窗口属性，lparam 未使用。
+    unsafe {
+        EnumWindows(pick, 0);
+    }
+    let found = FOUND.load(Ordering::Relaxed);
+    (found != 0).then_some(found as Hwnd)
+}
+
 /// 把已存在的试点窗口置前；找不到时静默（**绝不新建窗口**）。
 ///
-/// 用 gpui-windows 注册的窗口类名 `Zed::Window` + 试点标题定位——比只按标题找
-/// 更精确（主程序的 Tauri 窗口类是另一套，不会误命中）。
+/// 按进程枚举顶层窗口定位——比按类名/标题更稳（类名随引擎升级会变）。
 #[cfg(windows)]
 pub fn focus_existing_window(title: &str) {
     use std::ffi::c_void;
@@ -205,7 +249,6 @@ pub fn focus_existing_window(title: &str) {
 
     #[link(name = "user32")]
     unsafe extern "system" {
-        fn FindWindowW(class: *const u16, title: *const u16) -> Hwnd;
         fn ShowWindow(hwnd: Hwnd, cmd: i32) -> i32;
         fn SetForegroundWindow(hwnd: Hwnd) -> i32;
         fn SetWindowPos(
@@ -219,14 +262,10 @@ pub fn focus_existing_window(title: &str) {
         ) -> i32;
     }
 
-    fn wide(value: &str) -> Vec<u16> {
-        value.encode_utf16().chain(std::iter::once(0)).collect()
-    }
-
-    let class = wide("Zed::Window");
-    let wanted_title = wide(title);
-    // SAFETY: 两个指针都指向以 NUL 结尾的宽字符串，生命周期覆盖调用。
-    let hwnd = unsafe { FindWindowW(class.as_ptr(), wanted_title.as_ptr()) };
+    let _ = title;
+    let Some(hwnd) = window_handle() else {
+        return;
+    };
     if hwnd.is_null() {
         return;
     }

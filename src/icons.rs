@@ -249,7 +249,10 @@ impl Icon {
 
 
 /// 画一个图标（regular 字重）。`size` 是边长，颜色由调用方给（`currentColor`）。
-pub fn icon(kind: Icon, size: f32, color: Rgba) -> impl IntoElement {
+///
+/// 返回具体 `Svg` 而非 `impl IntoElement`：头部按钮等场景要在图标上继续链
+/// `group_hover`（父容器悬停时图标变色）。
+pub fn icon(kind: Icon, size: f32, color: Rgba) -> gpui::Svg {
     svg()
         .data(kind.svg())
         .size(px(size))

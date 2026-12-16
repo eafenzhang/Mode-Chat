@@ -50,11 +50,6 @@ unsafe extern "system" {
     fn GetSaveFileNameW(dialog: *mut OpenFileNameW) -> i32;
 }
 
-#[link(name = "user32")]
-unsafe extern "system" {
-    fn FindWindowW(class: *const u16, title: *const u16) -> Hwnd;
-}
-
 fn wide(value: &str) -> Vec<u16> {
     value.encode_utf16().chain(std::iter::once(0)).collect()
 }
@@ -68,11 +63,10 @@ pub fn pick_files() -> Vec<String> {
         .chain(std::iter::once(0))
         .collect();
     let title = wide("选择附件");
-    let class = wide("Zed::Window");
-    let window_title = wide("Mode Chat");
     // SAFETY: 指针都指向本函数栈上/堆上、以 NUL 结尾的宽字符串或缓冲；缓冲足够大。
     unsafe {
-        let owner = FindWindowW(class.as_ptr(), window_title.as_ptr());
+        // owner 按进程枚举窗口拿，不按类名（类名随 GPUI 引擎升级会变）。
+        let owner = crate::instance::window_handle().unwrap_or(std::ptr::null_mut());
         let mut dialog = OpenFileNameW {
             struct_size: std::mem::size_of::<OpenFileNameW>() as u32,
             owner,
@@ -120,12 +114,10 @@ pub fn save_markdown(default_name: &str) -> Option<String> {
         .chain(std::iter::once(0))
         .collect();
     let title = wide("导出会话");
-    let class = wide("Zed::Window");
-    let window_title = wide("Mode Chat");
     let extension = wide("md");
     // SAFETY: 指针都指向本函数栈上/堆上、以 NUL 结尾的宽字符串或缓冲；缓冲足够大。
     unsafe {
-        let owner = FindWindowW(class.as_ptr(), window_title.as_ptr());
+        let owner = crate::instance::window_handle().unwrap_or(std::ptr::null_mut());
         let mut dialog = OpenFileNameW {
             struct_size: std::mem::size_of::<OpenFileNameW>() as u32,
             owner,

@@ -117,6 +117,11 @@ pub fn nav_badge_bg() -> Rgba {
 pub fn list_hover() -> Rgba {
     pick(0x3a3a3b, 0xe8e8e8)
 }
+/// 消息行整行 hover 底色：比列表 hover 更淡（微信电脑版悬停只做很轻的提示，
+/// 不抢气泡本身的视觉）。
+pub fn row_hover() -> Rgba {
+    pick(0x262627, 0xf5f5f5)
+}
 pub fn list_title() -> Rgba {
     pick(0xe8e8e8, 0x1a1a1a)
 }

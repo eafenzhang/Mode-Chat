@@ -27,7 +27,6 @@ pub fn apply() {
 
     #[link(name = "user32")]
     unsafe extern "system" {
-        fn FindWindowW(class: *const u16, title: *const u16) -> Hwnd;
         fn LoadImageW(
             instance: *mut c_void,
             name: *const u16,
@@ -43,13 +42,9 @@ pub fn apply() {
         value.encode_utf16().chain(std::iter::once(0)).collect()
     }
 
-    let class = wide("Zed::Window");
-    let title = wide("Mode Chat");
-    // SAFETY: 两个指针都指向以 NUL 结尾的宽字符串。
-    let hwnd = unsafe { FindWindowW(class.as_ptr(), title.as_ptr()) };
-    if hwnd.is_null() {
+    let Some(hwnd) = window_handle() else {
         return;
-    }
+    };
 
     // 2) 任务栏图标：把嵌入的 ico 落到试点目录再从文件加载（避免解析 ICO 结构）。
     // 每次都覆盖：旧版本缓存会让任务栏一直显示上一代图标。
@@ -91,20 +86,7 @@ pub fn apply() {}
 
 #[cfg(windows)]
 fn window_handle() -> Option<*mut std::ffi::c_void> {
-    use std::ffi::c_void;
-    type Hwnd = *mut c_void;
-    #[link(name = "user32")]
-    unsafe extern "system" {
-        fn FindWindowW(class: *const u16, title: *const u16) -> Hwnd;
-    }
-    let wide = |value: &str| -> Vec<u16> {
-        value.encode_utf16().chain(std::iter::once(0)).collect()
-    };
-    let class = wide("Zed::Window");
-    let title = wide("Mode Chat");
-    // SAFETY: 两个指针都指向以 NUL 结尾的宽字符串。
-    let hwnd = unsafe { FindWindowW(class.as_ptr(), title.as_ptr()) };
-    (!hwnd.is_null()).then_some(hwnd)
+    crate::instance::window_handle()
 }
 
 /// 最小化窗口（gpui 的 `minimize_window` 走同一 API，但这里保留显式兜底）。

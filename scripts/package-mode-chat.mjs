@@ -260,6 +260,27 @@ if (versionProbe.status !== 0 || !versionText.endsWith(` ${version}`)) {
 }
 console.log(`[package] 版本注入校验通过：${versionText}`);
 
+// comctl32 v6 manifest 必须在打包前补上：gpui-fast 静态导入
+// comctl32!TaskDialogIndirect，只有 v6 导出。缺清单的 exe 一启动就
+// 0xC0000139（加载器阶段，与业务代码无关）。build script 跑在链接之前补不了，
+// 所以这里是独立一步，且要校验结果 —— 这个故障的特征就是全流程都报成功。
+{
+  const manifestScript = join(repoRoot, "scripts", "embed-manifest.ps1");
+  if (!existsSync(manifestScript)) {
+    console.error(`[package] 缺少 ${manifestScript}，拒绝打包（产物会启动即崩）`);
+    process.exit(1);
+  }
+  const embed = spawnSync(
+    "powershell",
+    ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", manifestScript, "-Exe", sourceExe],
+    { stdio: "inherit", windowsHide: true },
+  );
+  if (embed.status !== 0) {
+    console.error("[package] 嵌入 comctl32 v6 manifest 失败，拒绝打包");
+    process.exit(1);
+  }
+}
+
 const stageDir = join(distDir, "stage");
 rmSync(stageDir, { recursive: true, force: true });
 mkdirSync(stageDir, { recursive: true });
